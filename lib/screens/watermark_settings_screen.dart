@@ -167,7 +167,15 @@ class _WatermarkSettingsScreenState
           const SizedBox(height: 24),
 
           DropdownButtonFormField<Color>(
-            initialValue: _color,
+            initialValue: const [
+              Colors.grey,
+              Colors.black,
+              Colors.red,
+              Colors.blue,
+              Colors.green,
+            ].contains(_color)
+                ? _color
+                : Colors.grey,
             decoration: const InputDecoration(
               labelText: 'Watermark Color',
               border: OutlineInputBorder(),

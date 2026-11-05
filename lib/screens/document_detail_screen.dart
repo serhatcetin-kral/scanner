@@ -16,6 +16,7 @@ import 'recognized_text_screen.dart';
 import '../services/searchable_pdf_service.dart';
 import '../models/watermark_settings.dart';
 import 'watermark_settings_screen.dart';
+import '../services/watermark_preferences_service.dart';
 class DocumentDetailScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -42,6 +43,17 @@ class _DocumentDetailScreenState
   void initState() {
     super.initState();
     _document = widget.document;
+    _loadWatermarkSettings();
+  }
+
+  Future<void> _loadWatermarkSettings() async {
+    final settings = await WatermarkPreferencesService.load();
+
+    if (!mounted) return;
+
+    setState(() {
+      _watermarkSettings = settings;
+    });
   }
   Future<void> _openWatermarkSettings() async {
     final settings = await Navigator.push<WatermarkSettings>(
@@ -54,6 +66,10 @@ class _DocumentDetailScreenState
     );
 
     if (!mounted || settings == null) return;
+
+    await WatermarkPreferencesService.save(settings);
+
+    if (!mounted) return;
 
     setState(() {
       _watermarkSettings = settings;
