@@ -14,7 +14,8 @@ import '../widgets/banner_ad_widget.dart';
 import '../services/ocr_service.dart';
 import 'recognized_text_screen.dart';
 import '../services/searchable_pdf_service.dart';
-
+import '../models/watermark_settings.dart';
+import 'watermark_settings_screen.dart';
 class DocumentDetailScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -35,13 +36,29 @@ class _DocumentDetailScreenState
 
   int _currentPage = 0;
   bool _exporting = false;
+  WatermarkSettings _watermarkSettings = const WatermarkSettings();
 
   @override
   void initState() {
     super.initState();
     _document = widget.document;
   }
+  Future<void> _openWatermarkSettings() async {
+    final settings = await Navigator.push<WatermarkSettings>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => WatermarkSettingsScreen(
+          initialSettings: _watermarkSettings,
+        ),
+      ),
+    );
 
+    if (!mounted || settings == null) return;
+
+    setState(() {
+      _watermarkSettings = settings;
+    });
+  }
   Future<void> _saveAsSearchablePdf() async {
     if (_exporting) return;
 
@@ -116,11 +133,8 @@ class _DocumentDetailScreenState
               20,
               20,
             ),
-            child: Column(
-              mainAxisSize:
-              MainAxisSize.min,
-              crossAxisAlignment:
-              CrossAxisAlignment.start,
+            child: ListView(
+              shrinkWrap: true,
               children: [
                 Text(
                   l10n.chooseExportFormat,
@@ -136,7 +150,26 @@ class _DocumentDetailScreenState
                 const SizedBox(
                   height: 16,
                 ),
+// WATERMARK SETTINGS
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.water_drop_outlined),
+                  ),
+                  title: const Text('Watermark Settings'),
+                  subtitle: Text(
+                    _watermarkSettings.hasWatermark
+                        ? 'Watermark enabled'
+                        : 'Watermark disabled',
+                  ),
+                  trailing: const Icon(Icons.settings_outlined),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openWatermarkSettings();
+                  },
+                ),
 
+                const Divider(),
                 // PDF
                 ListTile(
                   contentPadding:
@@ -291,9 +324,9 @@ class _DocumentDetailScreenState
     });
 
     try {
-      final pdfFile =
-      await PdfService.createPdf(
+      final pdfFile = await PdfService.createPdf(
         _document,
+        watermarkSettings: _watermarkSettings,
       );
 
       debugPrint(

@@ -1,3 +1,4 @@
+
 name: document_scanner
 description: "A document scanner and PDF creator app."
 publish_to: "none"
@@ -37,12 +38,20 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_launcher_icons: ^0.14.4
-
   flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
   generate: true
+
+  assets:
+    - assets/fonts/NotoSans-Regular.ttf
+
+  fonts:
+    - family: NotoSans
+      fonts:
+        - asset: assets/fonts/NotoSans-Regular.ttf
+
 flutter_launcher_icons:
   android: true
   ios: true

@@ -7,12 +7,25 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/scanned_document.dart';
+import '../models/watermark_settings.dart';
+import 'pdf_watermark_renderer.dart';
+import 'watermark_service.dart';
 
 class PdfService {
   static Future<File> createPdf(
-      ScannedDocument document,
-      ) async {
+      ScannedDocument document, {
+        WatermarkSettings watermarkSettings =
+        const WatermarkSettings(),
+      }) async {
     final pdf = pw.Document();
+
+    final applyWatermark =
+    WatermarkService.shouldApply(watermarkSettings);
+
+    // Load the font only when a watermark is requested.
+    final pw.Font? watermarkFont = applyWatermark
+        ? await PdfWatermarkRenderer.loadFont()
+        : null;
 
     for (final imagePath in document.pagePaths) {
       final imageFile = File(imagePath);
@@ -30,8 +43,7 @@ class PdfService {
 
       final image = pw.MemoryImage(imageBytes);
 
-      // Preserve the scanned image's original proportions.
-      // Scale to fit within A4 bounds without adding margins.
+      // Preserve the original scanned image proportions.
       final imageWidth = decoded.width.toDouble();
       final imageHeight = decoded.height.toDouble();
 
@@ -47,13 +59,31 @@ class PdfService {
           pageFormat: PdfPageFormat(pageWidth, pageHeight),
           margin: pw.EdgeInsets.zero,
           build: (context) {
-            return pw.SizedBox(
+            final scannedImage = pw.SizedBox(
               width: pageWidth,
               height: pageHeight,
               child: pw.Image(
                 image,
                 fit: pw.BoxFit.fill,
               ),
+            );
+
+            // Preserve the existing export behavior.
+            if (!applyWatermark || watermarkFont == null) {
+              return scannedImage;
+            }
+
+            // Overlay the watermark without editing the image.
+            return pw.Stack(
+              children: [
+                scannedImage,
+                PdfWatermarkRenderer.build(
+                  settings: watermarkSettings,
+                  pageWidth: pageWidth,
+                  pageHeight: pageHeight,
+                  font: watermarkFont,
+                ),
+              ],
             );
           },
         ),
