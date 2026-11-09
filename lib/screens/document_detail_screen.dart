@@ -418,16 +418,40 @@ class _DocumentDetailScreenState
       _exporting = true;
     });
 
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            ),
+            SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                'Preparing your document... Please wait.',
+              ),
+            ),
+          ],
+        ),
+        duration: Duration(minutes: 5),
+      ),
+    );
+
     try {
       debugPrint(
         'REQUESTED IMAGE FORMAT: ${format.name}',
       );
 
       final files =
-      await ImageExportService
-          .exportImages(
+      await ImageExportService.exportImages(
         document: _document,
         format: format,
+        watermarkSettings: _watermarkSettings,
       );
 
       if (!mounted) {
@@ -465,7 +489,7 @@ class _DocumentDetailScreenState
           ),
         );
       }
-
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       final box =
       context.findRenderObject()
       as RenderBox?;
@@ -503,6 +527,9 @@ class _DocumentDetailScreenState
       );
     } finally {
       if (mounted) {
+        ScaffoldMessenger.of(context)
+            .removeCurrentSnackBar();
+
         setState(() {
           _exporting = false;
         });

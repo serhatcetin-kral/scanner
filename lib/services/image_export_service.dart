@@ -6,7 +6,8 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/scanned_document.dart';
-
+import '../models/watermark_settings.dart';
+import 'image_watermark_renderer.dart';
 enum ImageExportFormat {
   jpeg,
   png,
@@ -16,6 +17,7 @@ class ImageExportService {
   static Future<List<File>> exportImages({
     required ScannedDocument document,
     required ImageExportFormat format,
+    WatermarkSettings watermarkSettings = const WatermarkSettings(),
   }) async {
     final tempDirectory = await getTemporaryDirectory();
 
@@ -67,12 +69,16 @@ class ImageExportService {
       }
 
       final pageNumber = i + 1;
+      final exportImage = await ImageWatermarkRenderer.apply(
+        image: decodedImage,
+        settings: watermarkSettings,
+      );
 
       switch (format) {
       // JPEG
         case ImageExportFormat.jpeg:
           final jpegBytes = img.encodeJpg(
-            decodedImage,
+            exportImage,
             quality: 92,
           );
 
@@ -103,7 +109,7 @@ class ImageExportService {
       // PNG
         case ImageExportFormat.png:
           final pngBytes = img.encodePng(
-            decodedImage,
+            exportImage,
             level: 6,
           );
 
