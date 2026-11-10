@@ -310,14 +310,68 @@ class _DocumentDetailScreenState
         await _saveAsSearchablePdf();
         break;
       case 'jpeg':
+        final quality = await showDialog<int>(
+          context: context,
+          builder: (dialogContext) {
+            return SimpleDialog(
+              title: const Text('JPEG Image Quality'),
+              children: [
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 95),
+                  child: const Text('Maximum Quality (95%)'),
+                ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 85),
+                  child: const Text('High Quality (85%) — Recommended'),
+                ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 75),
+                  child: const Text('Standard Quality (75%)'),
+                ),
+              ],
+            );
+          },
+        );
+
+        if (!mounted || quality == null) return;
+
         await _exportImages(
           ImageExportFormat.jpeg,
+          jpegQuality: quality,
         );
         break;
 
       case 'png':
+        final sizePercent = await showDialog<int>(
+          context: context,
+          builder: (dialogContext) {
+            return SimpleDialog(
+              title: const Text('PNG Image Size'),
+              children: [
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 100),
+                  child: const Text(
+                    'Original Size (100%) — Recommended',
+                  ),
+                ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 75),
+                  child: const Text('Medium Size (75%)'),
+                ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, 50),
+                  child: const Text('Small Size (50%)'),
+                ),
+              ],
+            );
+          },
+        );
+
+        if (!mounted || sizePercent == null) return;
+
         await _exportImages(
           ImageExportFormat.png,
+          pngSizePercent: sizePercent,
         );
         break;
     }
@@ -408,8 +462,10 @@ class _DocumentDetailScreenState
   // ============================================================
 
   Future<void> _exportImages(
-      ImageExportFormat format,
-      ) async {
+      ImageExportFormat format, {
+        int jpegQuality = 85,
+        int pngSizePercent = 100,
+      }) async {
     if (_exporting) {
       return;
     }
@@ -452,6 +508,8 @@ class _DocumentDetailScreenState
         document: _document,
         format: format,
         watermarkSettings: _watermarkSettings,
+        jpegQuality: jpegQuality,
+        pngSizePercent: pngSizePercent,
       );
 
       if (!mounted) {

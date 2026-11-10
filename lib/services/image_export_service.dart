@@ -18,6 +18,8 @@ class ImageExportService {
     required ScannedDocument document,
     required ImageExportFormat format,
     WatermarkSettings watermarkSettings = const WatermarkSettings(),
+    int jpegQuality = 85,
+    int pngSizePercent = 100,
   }) async {
     final tempDirectory = await getTemporaryDirectory();
 
@@ -79,7 +81,7 @@ class ImageExportService {
         case ImageExportFormat.jpeg:
           final jpegBytes = img.encodeJpg(
             exportImage,
-            quality: 92,
+            quality: jpegQuality.clamp(1, 100),
           );
 
           final jpegFile = File(
@@ -108,8 +110,27 @@ class ImageExportService {
 
       // PNG
         case ImageExportFormat.png:
+          final sizePercent = pngSizePercent.clamp(1, 100);
+
+          final img.Image pngImage;
+
+          if (sizePercent == 100) {
+            pngImage = exportImage;
+          } else {
+            pngImage = img.copyResize(
+              exportImage,
+              width: (exportImage.width * sizePercent / 100)
+                  .round()
+                  .clamp(1, exportImage.width),
+              height: (exportImage.height * sizePercent / 100)
+                  .round()
+                  .clamp(1, exportImage.height),
+              interpolation: img.Interpolation.average,
+            );
+          }
+
           final pngBytes = img.encodePng(
-            exportImage,
+            pngImage,
             level: 6,
           );
 
