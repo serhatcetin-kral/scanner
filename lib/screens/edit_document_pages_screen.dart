@@ -12,6 +12,7 @@ import '../l10n/app_localizations.dart';
 import '../models/scanned_document.dart';
 import '../services/document_storage_service.dart';
 
+import 'document_filter_preview_screen.dart';
 class EditDocumentPagesScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -44,9 +45,65 @@ class _EditDocumentPagesScreenState
     List<String>.from(widget.document.pagePaths);
   }
 
+
+  // ============================================================
+  // FILTER CURRENT PAGE
+  // ============================================================
+
+  Future<void> _filterCurrentPage() async {
+    if (_imagePaths.isEmpty || _editing || _saving) {
+      return;
+    }
+
+    final currentIndex = _currentPage;
+    final currentPath = _imagePaths[currentIndex];
+
+    setState(() {
+      _editing = true;
+    });
+
+    try {
+      final filteredPath = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DocumentFilterPreviewScreen(
+            imagePath: currentPath,
+          ),
+        ),
+      );
+
+      if (!mounted) return;
+
+      if (filteredPath != null) {
+        setState(() {
+          _imagePaths[currentIndex] = filteredPath;
+        });
+      }
+    } catch (e) {
+      debugPrint('Filter current page error: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not apply document filter.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _editing = false;
+        });
+      }
+    }
+  }
+
+
   // ============================================================
   // CROP CURRENT PAGE
   // ============================================================
+
+
 
   Future<void> _cropCurrentPage() async {
     if (_imagePaths.isEmpty ||
@@ -756,6 +813,30 @@ class _EditDocumentPagesScreenState
                   ),
                 ),
               ],
+            ),
+          ),
+
+          const SizedBox(
+            height: 10,
+          ),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 20,
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _editing || _saving
+                    ? null
+                    : _filterCurrentPage,
+                icon: const Icon(
+                  Icons.tune,
+                ),
+                label: const Text(
+                  'Filters',
+                ),
+              ),
             ),
           ),
 
