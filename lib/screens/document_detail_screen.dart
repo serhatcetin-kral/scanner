@@ -17,6 +17,7 @@ import '../services/searchable_pdf_service.dart';
 import '../models/watermark_settings.dart';
 import 'watermark_settings_screen.dart';
 import '../services/watermark_preferences_service.dart';
+import 'extract_area_screen.dart';
 class DocumentDetailScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -45,7 +46,24 @@ class _DocumentDetailScreenState
     _document = widget.document;
     _loadWatermarkSettings();
   }
+  Future<void> _extractArea() async {
+    if (_document.pagePaths.isEmpty ||
+        _currentPage < 0 ||
+        _currentPage >= _document.pagePaths.length) {
+      return;
+    }
 
+    final imagePath = _document.pagePaths[_currentPage];
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExtractAreaScreen(
+          imagePath: imagePath,
+        ),
+      ),
+    );
+  }
   Future<void> _loadWatermarkSettings() async {
     final settings = await WatermarkPreferencesService.load();
 
@@ -865,6 +883,8 @@ class _DocumentDetailScreenState
             onSelected: (value) {
               if (value == 'recognizeText') {
                 _recognizeText();
+              } else if (value == 'extractArea') {
+                _extractArea();
               } else if (value == 'editPages') {
                 _editPages();
               } else if (value == 'rename') {
@@ -874,6 +894,7 @@ class _DocumentDetailScreenState
               }
             },
             itemBuilder: (context) => [
+
               PopupMenuItem<String>(
                 value: 'recognizeText',
                 child: Row(
@@ -884,7 +905,16 @@ class _DocumentDetailScreenState
                   ],
                 ),
               ),
-
+              PopupMenuItem<String>(
+                value: 'extractArea',
+                child: Row(
+                  children: [
+                    const Icon(Icons.crop_free),
+                    const SizedBox(width: 12),
+                    const Text('Extract Area'),
+                  ],
+                ),
+              ),
               PopupMenuItem<String>(
                 value: 'editPages',
                 child: Row(
