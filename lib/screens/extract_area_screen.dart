@@ -7,7 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-
+import '../services/signature_extraction_service.dart';
 class ExtractAreaScreen extends StatefulWidget {
   final String imagePath;
 
@@ -189,6 +189,11 @@ class _ExtractAreaScreenState extends State<ExtractAreaScreen> {
               },
               child: const Text('Close'),
             ),
+
+
+
+
+
             FilledButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: text));
@@ -210,6 +215,93 @@ class _ExtractAreaScreenState extends State<ExtractAreaScreen> {
         );
       },
     );
+  }
+
+  Future<void> _extractSignature() async {
+    if (_extractedImagePath == null) return;
+
+    try {
+      final signaturePath =
+      await SignatureExtractionService.createTransparentSignature(
+        _extractedImagePath!,
+      );
+
+      if (!mounted) return;
+
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            title: const Text('Signature Preview'),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 260,
+              child: CustomPaint(
+                painter: _CheckerboardPainter(),
+                child: Image.file(
+                  File(signaturePath),
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+
+              TextButton.icon(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [
+                        XFile(
+                          signaturePath,
+                          mimeType: 'image/png',
+                          name: 'signature.png',
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.save_alt),
+                label: const Text('Save to Files'),
+              ),
+
+              FilledButton.icon(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [
+                        XFile(signaturePath, mimeType: 'image/png'),
+                      ],
+                      text: 'Transparent signature',
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.share),
+                label: const Text('Share'),
+              ),
+            ],
+          );
+        },
+      );
+
+    } catch (e) {
+      debugPrint('Signature extraction error: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not extract signature.'),
+        ),
+      );
+    }
   }
 
   @override
@@ -291,6 +383,18 @@ class _ExtractAreaScreenState extends State<ExtractAreaScreen> {
                         ),
                       ),
                     ),
+
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: OutlinedButton.icon(
+                        onPressed: _extractSignature,
+                        icon: const Icon(Icons.draw_outlined),
+                        label: const Text('Extract Signature'),
+                      ),
+                    ),
+
                     if (_recognizedText != null) ...[
                       const SizedBox(height: 12),
                       TextButton.icon(
@@ -309,4 +413,36 @@ class _ExtractAreaScreenState extends State<ExtractAreaScreen> {
       ),
     );
   }
+}
+
+class _CheckerboardPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const squareSize = 16.0;
+
+    final lightPaint = Paint()..color = Colors.white;
+    final darkPaint = Paint()..color = Colors.grey.shade300;
+
+    canvas.drawRect(
+      Offset.zero & size,
+      lightPaint,
+    );
+
+    for (double y = 0; y < size.height; y += squareSize) {
+      for (double x = 0; x < size.width; x += squareSize) {
+        final column = (x / squareSize).floor();
+        final row = (y / squareSize).floor();
+
+        if ((row + column) % 2 == 0) {
+          canvas.drawRect(
+            Rect.fromLTWH(x, y, squareSize, squareSize),
+            darkPaint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
