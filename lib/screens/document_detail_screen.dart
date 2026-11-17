@@ -18,6 +18,7 @@ import '../models/watermark_settings.dart';
 import 'watermark_settings_screen.dart';
 import '../services/watermark_preferences_service.dart';
 import 'extract_area_screen.dart';
+import '../models/pdf_quality.dart';
 class DocumentDetailScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -94,11 +95,15 @@ class _DocumentDetailScreenState
     });
   }
   Future<void> _saveAsSearchablePdf() async {
-    if (_exporting) return;
+
+    if (_exporting) {
+      return;
+    }
 
     setState(() {
       _exporting = true;
     });
+
 
     try {
       final pdfFile =
@@ -403,7 +408,42 @@ class _DocumentDetailScreenState
     final l10n =
     AppLocalizations.of(context)!;
 
+
     if (_exporting) {
+      return;
+    }
+
+    final selectedQuality = await showDialog<PdfQuality>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('PDF Quality'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              PdfQuality.high,
+            ),
+            child: const Text('High Quality (Original)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              PdfQuality.balanced,
+            ),
+            child: const Text('Balanced (Recommended)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              PdfQuality.small,
+            ),
+            child: const Text('Small File'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || selectedQuality == null) {
       return;
     }
 
@@ -412,9 +452,11 @@ class _DocumentDetailScreenState
     });
 
     try {
+
       final pdfFile = await PdfService.createPdf(
         _document,
         watermarkSettings: _watermarkSettings,
+        quality: selectedQuality,
       );
 
       debugPrint(
@@ -484,6 +526,7 @@ class _DocumentDetailScreenState
         int jpegQuality = 85,
         int pngSizePercent = 100,
       }) async {
+
     if (_exporting) {
       return;
     }
@@ -491,6 +534,7 @@ class _DocumentDetailScreenState
     setState(() {
       _exporting = true;
     });
+
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -816,7 +860,11 @@ class _DocumentDetailScreenState
   // ============================================================
 
   Future<void> _recognizeText() async {
-    if (_exporting) return;
+
+
+    if (_exporting) {
+      return;
+    }
 
     setState(() {
       _exporting = true;
@@ -1120,3 +1168,4 @@ class _DocumentDetailScreenState
     );
   }
 }
+

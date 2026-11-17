@@ -10,14 +10,28 @@ import '../models/scanned_document.dart';
 import '../models/watermark_settings.dart';
 import 'pdf_watermark_renderer.dart';
 import 'watermark_service.dart';
-
+import '../models/pdf_quality.dart';
 class PdfService {
   static Future<File> createPdf(
       ScannedDocument document, {
         WatermarkSettings watermarkSettings =
         const WatermarkSettings(),
+        PdfQuality quality = PdfQuality.high,
       }) async {
     final pdf = pw.Document();
+
+    final jpegQuality = switch (quality) {
+      PdfQuality.high => 100,
+      PdfQuality.balanced => 85,
+      PdfQuality.small => 65,
+    };
+
+    final maxImageDimension = switch (quality) {
+      PdfQuality.high => 0,
+      PdfQuality.balanced => 2000,
+      PdfQuality.small => 1400,
+    };
+
 
     final applyWatermark =
     WatermarkService.shouldApply(watermarkSettings);
@@ -34,6 +48,7 @@ class PdfService {
         continue;
       }
 
+
       final imageBytes = await imageFile.readAsBytes();
       final decoded = img.decodeImage(imageBytes);
 
@@ -41,7 +56,33 @@ class PdfService {
         continue;
       }
 
-      final image = pw.MemoryImage(imageBytes);
+      var processedImage = decoded;
+      var processedBytes = imageBytes;
+
+      if (quality != PdfQuality.high) {
+        final longestSide = decoded.width > decoded.height
+            ? decoded.width
+            : decoded.height;
+
+        if (longestSide > maxImageDimension) {
+          final scale = maxImageDimension / longestSide;
+
+          processedImage = img.copyResize(
+            decoded,
+            width: (decoded.width * scale).round(),
+            height: (decoded.height * scale).round(),
+            interpolation: img.Interpolation.average,
+          );
+        }
+
+        processedBytes = img.encodeJpg(
+          processedImage,
+          quality: jpegQuality,
+        );
+      }
+
+      final image = pw.MemoryImage(processedBytes);
+
 
       // Preserve the original scanned image proportions.
       final imageWidth = decoded.width.toDouble();
