@@ -13,6 +13,8 @@ import '../models/scanned_document.dart';
 import '../services/document_storage_service.dart';
 
 import 'document_filter_preview_screen.dart';
+import 'document_straighten_screen.dart';
+import 'document_crop_straighten_screen.dart';
 class EditDocumentPagesScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -120,6 +122,28 @@ class _EditDocumentPagesScreenState
     });
 
     try {
+
+      if (Platform.isIOS) {
+        final croppedPath = await Navigator.push<String>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DocumentCropStraightenScreen(
+              imagePath: currentPath,
+            ),
+          ),
+        );
+
+        if (!mounted) return;
+
+        if (croppedPath != null) {
+          setState(() {
+            _imagePaths[currentIndex] = croppedPath;
+          });
+        }
+
+        return;
+      }
+
       final croppedFile =
       await ImageCropper().cropImage(
         sourcePath: currentPath,
@@ -183,6 +207,32 @@ class _EditDocumentPagesScreenState
   // ROTATE CURRENT PAGE
   // ============================================================
 
+  Future<void> _straightenCurrentPage() async {
+    if (_imagePaths.isEmpty || _editing || _saving) {
+      return;
+    }
+
+    final currentIndex = _currentPage;
+    final currentPath = _imagePaths[currentIndex];
+
+    final straightenedPath = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DocumentStraightenScreen(
+          imagePath: currentPath,
+        ),
+      ),
+    );
+
+    if (!mounted || straightenedPath == null) {
+      return;
+    }
+
+    setState(() {
+      _imagePaths[currentIndex] = straightenedPath;
+    });
+  }
+
   Future<void> _rotateCurrentPage() async {
     if (_imagePaths.isEmpty ||
         _editing ||
@@ -212,8 +262,7 @@ class _EditDocumentPagesScreenState
         );
       }
 
-      final rotatedImage =
-      img.copyRotate(
+      final rotatedImage = img.copyRotate(
         decodedImage,
         angle: 90,
       );
@@ -894,7 +943,22 @@ class _EditDocumentPagesScreenState
           const SizedBox(
             height: 10,
           ),
-
+          if (Platform.isIOS) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _editing || _saving
+                      ? null
+                      : _straightenCurrentPage,
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Straighten'),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           Padding(
             padding:
             const EdgeInsets.symmetric(
