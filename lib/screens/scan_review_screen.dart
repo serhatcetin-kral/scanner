@@ -14,7 +14,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../services/ocr_service.dart';
 import 'recognized_text_screen.dart';
-
+import 'package:flutter/services.dart';
 class ScanReviewScreen extends StatefulWidget {
   final List<String> imagePaths;
 
@@ -62,7 +62,23 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       _editing = true;
     });
 
-    try {
+    try {if (Platform.isIOS) {
+      final croppedPath =
+      await nativeCropChannel.invokeMethod<String>(
+        'cropImage',
+        {'path': currentPath},
+      );
+
+      if (!mounted) return;
+
+      if (croppedPath != null) {
+        setState(() {
+          _imagePaths[currentIndex] = croppedPath;
+        });
+      }
+
+      return;
+    }
       final croppedFile = await ImageCropper().cropImage(
         sourcePath: currentPath,
         compressFormat: ImageCompressFormat.jpg,
@@ -448,6 +464,19 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       final newPages = <String>[];
 
       for (final image in images) {
+        if (Platform.isIOS) {
+          final croppedPath =
+          await nativeCropChannel.invokeMethod<String>(
+            'cropImage',
+            {'path': image.path},
+          );
+
+          if (croppedPath != null) {
+            newPages.add(croppedPath);
+          }
+
+          continue;
+        }
         final croppedFile =
         await ImageCropper().cropImage(
           sourcePath: image.path,
@@ -1024,7 +1053,8 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
 // ================================================================
 // REORDER PAGES SCREEN
 // ================================================================
-
+const MethodChannel nativeCropChannel =
+MethodChannel('document_scanner/native_crop');
 class _ReorderPagesScreen extends StatefulWidget {
   final List<String> imagePaths;
 

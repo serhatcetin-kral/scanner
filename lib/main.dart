@@ -25,6 +25,8 @@ import 'services/ad_consent_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:flutter/foundation.dart';
+const MethodChannel nativeCropChannel =
+MethodChannel('document_scanner/native_crop');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -745,11 +747,28 @@ class _ScannerHomeScreenState
       if (images.isEmpty) {
         return;
       }
+      // Allow the iOS photo picker to finish dismissing.
+      if (Platform.isIOS) {
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
 
       final List<String>
       croppedImagePaths = [];
 
-      for (final image in images) {
+      for (final image in images){
+        if (Platform.isIOS) {
+          final croppedPath =
+          await nativeCropChannel.invokeMethod<String>(
+            'cropImage',
+            {'path': image.path},
+          );
+
+          if (croppedPath != null) {
+            croppedImagePaths.add(croppedPath);
+          }
+
+          continue;
+        }
         final croppedFile =
         await ImageCropper()
             .cropImage(

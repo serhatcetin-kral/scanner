@@ -14,7 +14,7 @@ import '../services/document_storage_service.dart';
 
 import 'document_filter_preview_screen.dart';
 import 'document_straighten_screen.dart';
-import 'document_crop_straighten_screen.dart';
+import 'package:flutter/services.dart';
 class EditDocumentPagesScreen extends StatefulWidget {
   final ScannedDocument document;
 
@@ -124,13 +124,13 @@ class _EditDocumentPagesScreenState
     try {
 
       if (Platform.isIOS) {
-        final croppedPath = await Navigator.push<String>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => DocumentCropStraightenScreen(
-              imagePath: currentPath,
-            ),
-          ),
+        const nativeCropChannel =
+        MethodChannel('document_scanner/native_crop');
+
+        final croppedPath =
+        await nativeCropChannel.invokeMethod<String>(
+          'cropImage',
+          {'path': currentPath},
         );
 
         if (!mounted) return;
@@ -143,6 +143,7 @@ class _EditDocumentPagesScreenState
 
         return;
       }
+
 
       final croppedFile =
       await ImageCropper().cropImage(
