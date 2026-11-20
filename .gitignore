@@ -46,3 +46,16 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local Google Mobile Ads generated dependency locks
+/third_party/google_mobile_ads/pubspec.lock
+/third_party/google_mobile_ads/example/pubspec.lock
+
+# Generated files in the Google Mobile Ads example project
+/third_party/google_mobile_ads/example/android/local.properties
+/third_party/google_mobile_ads/example/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+/third_party/google_mobile_ads/example/ios/Flutter/Generated.xcconfig
+/third_party/google_mobile_ads/example/ios/Flutter/ephemeral/
+/third_party/google_mobile_ads/example/ios/Flutter/flutter_export_environment.sh
+/third_party/google_mobile_ads/example/ios/Runner/GeneratedPluginRegistrant.h
+/third_party/google_mobile_ads/example/ios/Runner/GeneratedPluginRegistrant.m
