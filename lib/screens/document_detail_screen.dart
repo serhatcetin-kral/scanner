@@ -791,54 +791,20 @@ class _DocumentDetailScreenState
     final l10n =
     AppLocalizations.of(context)!;
 
-    final confirmed =
-    await showDialog<bool>(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: Text(
-            l10n.deleteDocumentTitle,
-          ),
-          content: Text(
-            l10n.deleteDocumentMessage,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(
-                  dialogContext,
-                  false,
-                );
-              },
-              child: Text(
-                l10n.cancel,
-              ),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(
-                  dialogContext,
-                  true,
-                );
-              },
-              child: Text(
-                l10n.delete,
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove from library?'),
+        content: const Text('Backups and recovery files may retain this document and may restore it later. Removing it does not guarantee immediate or permanent deletion.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Remove from library')),
+        ],
+      ),
     );
-
-    if (confirmed != true) {
-      return;
-    }
-
+    if (confirmed != true) return;
     try {
-      await DocumentStorageService
-          .deleteDocument(
-        _document,
-      );
+      await DocumentStorageService.deleteDocument(_document);
 
       if (!mounted) {
         return;
@@ -852,6 +818,7 @@ class _DocumentDetailScreenState
       debugPrint(
         'Delete error: $e',
       );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Removal could not be completed: $e. Existing recovery files are preserved.')));
     }
   }
 

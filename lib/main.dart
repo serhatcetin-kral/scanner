@@ -288,7 +288,8 @@ class _ScannerHomeScreenState
   [];
 
   bool _loadingDocuments = true;
-
+  String? _documentLoadError;
+  String? _cleanupLimitation;
   final ImagePicker _imagePicker =
   ImagePicker();
 
@@ -616,20 +617,53 @@ class _ScannerHomeScreenState
   // LOAD DOCUMENTS
   // ============================================================
 
-  Future<void>
-  _loadDocuments() async {
-    final documents =
-    await DocumentStorageService
-        .loadDocuments();
+  Future<void> _loadDocuments({bool propagateError = false}) async {
+    try {
+      final documents =
+      await DocumentStorageService.loadDocuments();
+      String? limitation;
+      try {
+        limitation = await DocumentStorageService.inspectCleanupLimitation();
+      } catch (_) {
+        limitation = 'Cleanup status could not be checked. Recovery files are preserved.';
+      }
 
-    if (!mounted) {
-      return;
+      if (!mounted) return;
+
+      setState(() {
+        _documents = documents;
+        _documentLoadError = null;
+        _cleanupLimitation = limitation;
+        _loadingDocuments = false;
+      });
+    } catch (e, stack) {
+      debugPrint('Document load failed: $e\n$stack');
+      if (!mounted) return;
+
+      setState(() {
+        _documentLoadError =
+        'Unable to load saved documents. '
+            'Recovery may be needed. Existing files will be preserved.';
+        _loadingDocuments = false;
+      });
+      if (propagateError) rethrow;
     }
+  }
 
-    setState(() {
-      _documents = documents;
-      _loadingDocuments = false;
-    });
+  Future<void> _showCleanupStatus() async {
+    String message;
+    try {
+      message = await DocumentStorageService.inspectCleanupLimitation() ??
+          'Recovery files are retained. Cleanup runs when all saved metadata can be safely checked.';
+    } catch (_) {
+      message = 'Cleanup status could not be checked. Recovery files are preserved.';
+    }
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Storage recovery status'),
+      content: Text('$message\n\nRecovery files may retain storage until they can be safely resolved.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ));
   }
 
   // ============================================================
@@ -1040,7 +1074,17 @@ class _ScannerHomeScreenState
     // ----------------------------------------------------------
     // NO SAVED DOCUMENTS
     // ----------------------------------------------------------
-
+    if (_documentLoadError != null) {
+      return Expanded(
+        child: DocumentStorageRecoveryPanel(
+          errorMessage: _documentLoadError!,
+          onRetry: () async {
+            await _loadDocuments(propagateError: true);
+          },
+          onRestored: () => _loadDocuments(propagateError: true),
+        ),
+      );
+    }
     if (_documents.isEmpty) {
       return Expanded(
         child: Center(
@@ -1604,8 +1648,12 @@ class _ScannerHomeScreenState
                       .onSurface,
                 ),
               ),
+              const Spacer(),
+              IconButton(tooltip: 'Storage recovery status', onPressed: _showCleanupStatus, icon: Icon(_cleanupLimitation == null ? Icons.inventory_2_outlined : Icons.warning_amber)),
             ],
           ),
+
+          if (_cleanupLimitation != null) Text('Storage cleanup may be paused. Open recovery status for details.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
 
           const SizedBox(
             height: 10,
@@ -1627,4 +1675,311 @@ class _ScannerHomeScreenState
       ),
     );
   }
+}
+
+typedef RestoreDocumentBackup = Future<void> Function({
+  required MetadataRecoveryPreview preview,
+  required bool confirmed,
+  bool allowUnhealthyPages,
+});
+
+/// Recovery never runs automatically. Inspection and both dialogs are read-only;
+/// only the final, explicitly acknowledged confirmation calls the restore API.
+class DocumentStorageRecoveryPanel extends StatefulWidget {
+  final String errorMessage;
+  final Future<void> Function() onRetry;
+  final Future<void> Function() onRestored;
+  final Future<MetadataRecoveryPreview> Function() inspectBackup;
+  final RestoreDocumentBackup restoreBackup;
+
+  const DocumentStorageRecoveryPanel({
+    super.key,
+    required this.errorMessage,
+    required this.onRetry,
+    required this.onRestored,
+    this.inspectBackup = DocumentStorageService.previewMetadataRecovery,
+    this.restoreBackup = DocumentStorageService.restoreMetadataBackup,
+  });
+
+  @override
+  State<DocumentStorageRecoveryPanel> createState() =>
+      _DocumentStorageRecoveryPanelState();
+}
+
+class _DocumentStorageRecoveryPanelState
+    extends State<DocumentStorageRecoveryPanel> {
+  MetadataRecoveryPreview? _preview;
+  bool _checking = true;
+  bool _busy = false;
+  String? _backupStatus;
+  String? _recoveryError;
+
+  @override
+  void initState() {
+    super.initState();
+    _inspectBackup();
+  }
+
+  Future<void> _inspectBackup() async {
+    if (_busy) return;
+    setState(() {
+      _checking = true;
+      _preview = null;
+      _backupStatus = null;
+      _recoveryError = null;
+    });
+    try {
+      final preview = await widget.inspectBackup();
+      if (!mounted) return;
+      setState(() {
+        _preview = preview;
+        _backupStatus =
+            'Backup available: ${preview.documents.length} document(s).';
+      });
+    } catch (error, stack) {
+      debugPrint('Backup inspection failed: $error\n$stack');
+      if (!mounted) return;
+      setState(() {
+        _backupStatus =
+            error is FileSystemException && error.osError?.errorCode == 2
+            ? 'No metadata backup was found. Existing files will be preserved.'
+            : 'Backup could not be inspected. It may be damaged or unavailable. Existing files will be preserved.';
+      });
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _retryLoad() async {
+    if (_busy || _checking) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onRetry();
+    } catch (error, stack) {
+      debugPrint('Document retry failed: $error\n$stack');
+      if (mounted) {
+        setState(
+          () => _recoveryError =
+              'Documents still could not be loaded. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _previewAndRestore() async {
+    final preview = _preview;
+    if (_busy || _checking || preview == null) return;
+    setState(() => _busy = true);
+    var restored = false;
+    try {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Preview recovery backup'),
+          content: SizedBox(
+            width: 440,
+            height: MediaQuery.sizeOf(dialogContext).height * 0.5,
+            child: ListView.builder(
+              itemCount: preview.documents.length + 1,
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'This backup may be outdated. Recent documents, edits, renames, or deletions may not be reflected. Nothing has been restored yet.',
+                      ),
+                      if (preview.documents.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: Text(
+                            'This backup contains no documents. Restoring it will show an empty library.',
+                          ),
+                        ),
+                      if (preview.unhealthyPages.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            '${preview.unhealthyPages.length} page(s) are missing, damaged, or could not be verified. Partial recovery requires a separate acknowledgement.',
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+                  );
+                }
+                final document = preview.documents[index - 1];
+                final unhealthy = document.pagePaths
+                    .where(preview.unhealthyPages.contains)
+                    .length;
+                return ListTile(
+                  leading: Icon(
+                    unhealthy == 0
+                        ? Icons.description_outlined
+                        : Icons.warning_amber,
+                  ),
+                  title: Text(document.name),
+                  subtitle: Text(
+                    '${document.pageCount} page(s) • Created ${document.createdAt.toLocal().toString().split('.').first}'
+                    '${unhealthy == 0 ? '' : ' • $unhealthy unverified page(s)'}',
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continue to confirmation'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+      var acknowledgeOutdated = false;
+      var acknowledgeUnhealthy = false;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, updateDialog) => AlertDialog(
+            title: const Text('Restore this backup?'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'The saved document list will be replaced by this backup. Existing damaged metadata will be preserved for later recovery. Page files will not be deleted by restoration.',
+                  ),
+                  if (preview.documents.isEmpty)
+                    const Text('The restored library will be empty.'),
+                  CheckboxListTile(
+                    key: const Key('acknowledge-outdated-backup'),
+                    contentPadding: EdgeInsets.zero,
+                    value: acknowledgeOutdated,
+                    onChanged: (value) => updateDialog(
+                      () => acknowledgeOutdated = value ?? false,
+                    ),
+                    title: const Text(
+                      'I understand this backup may omit recent documents or changes, or bring back deleted documents.',
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+                  if (preview.unhealthyPages.isNotEmpty)
+                    CheckboxListTile(
+                      key: const Key('acknowledge-partial-recovery'),
+                      contentPadding: EdgeInsets.zero,
+                      value: acknowledgeUnhealthy,
+                      onChanged: (value) => updateDialog(
+                        () => acknowledgeUnhealthy = value ?? false,
+                      ),
+                      title: const Text(
+                        'I accept partial recovery. Some pages may remain unavailable or need repair.',
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('confirm-backup-restoration'),
+                onPressed:
+                    acknowledgeOutdated &&
+                        (preview.unhealthyPages.isEmpty || acknowledgeUnhealthy)
+                    ? () => Navigator.pop(dialogContext, true)
+                    : null,
+                child: const Text('Restore backup'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await widget.restoreBackup(
+        preview: preview,
+        confirmed: true,
+        allowUnhealthyPages:
+            preview.unhealthyPages.isNotEmpty && acknowledgeUnhealthy,
+      );
+      restored = true;
+      if (!mounted) return;
+      await widget.onRestored();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Backup restored.')));
+      }
+    } catch (error, stack) {
+      debugPrint('Document recovery failed: $error\n$stack');
+      if (!mounted) return;
+      setState(() {
+        _preview = null;
+        _recoveryError = restored
+            ? 'Backup restored, but the document list could not be refreshed. Retry loading documents.'
+            : error is StateError
+            ? 'Recovery could not complete safely. The backup or saved metadata may have changed. Check the backup again and review a new preview before restoring.'
+            : 'Restoration failed. No automatic retry was made. Check the backup again before trying to restore.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline, size: 48, color: Colors.orange),
+          const SizedBox(height: 16),
+          Text(widget.errorMessage, textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          if (_checking)
+            const CircularProgressIndicator()
+          else
+            Text(
+              _backupStatus ?? '',
+              key: const Key('backup-status'),
+              textAlign: TextAlign.center,
+            ),
+          if (_recoveryError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                _recoveryError!,
+                key: const Key('recovery-error'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          const SizedBox(height: 16),
+          if (_busy) const Text('Recovery in progress. Please wait.'),
+          if (_preview != null)
+            FilledButton(
+              key: const Key('preview-backup'),
+              onPressed: _busy || _checking ? null : _previewAndRestore,
+              child: const Text('Preview backup'),
+            ),
+          TextButton(
+            onPressed: _busy || _checking ? null : _inspectBackup,
+            child: const Text('Check backup again'),
+          ),
+          ElevatedButton(
+            onPressed: _busy || _checking ? null : _retryLoad,
+            child: const Text('Retry loading documents'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
