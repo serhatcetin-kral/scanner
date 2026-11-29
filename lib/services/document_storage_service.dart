@@ -8,15 +8,358 @@ import 'package:image/image.dart' as img;
 
 import '../models/scanned_document.dart';
 
-// Decode one page at a time away from the UI isolate. Decoder allocations are
-// not hard-bounded; malformed or unsupported pages remain unhealthy.
-Future<bool> _pageIsHealthy(String path) async {
+/// Outcomes are provisional. `decoded` means the current decoder returned an
+/// image; it does not certify complete or strictly bounded validation.
+enum ImageValidationStatus { decoded, invalid, unsupported, resourceLimited, unreadable, changed }
+
+/// A rejected staged image retains its transaction and staged bytes.
+class ImageValidationException extends FormatException {
+  final ImageValidationStatus status;
+  ImageValidationException(this.status) : super('Image validation rejected: ${status.name}.');
+}
+
+// Provisional ceilings accommodate 200 MP phone images. These are
+// safety policy, not device-measured decoder allocation or CPU limits.
+const _maxEncodedImageBytes = 128 * 1024 * 1024;
+const _maxImageDimension = 32768;
+const _maxImagePixels = 256 * 1000 * 1000;
+const _maxImageHeaderBytes = 1024 * 1024;
+
+bool _sameImageStat(FileStat a, FileStat b) =>
+    a.type == FileSystemEntityType.file && b.type == FileSystemEntityType.file &&
+    a.size == b.size && a.modified == b.modified && a.changed == b.changed;
+
+int _bigEndian(List<int> data, int start, int count) {
+  var value = 0;
+  for (var i = 0; i < count; i++) { value = (value << 8) | data[start + i]; }
+  return value;
+}
+
+ImageValidationStatus? _dimensionsStatus(int width, int height) {
+  if (width == 0 || height == 0) return ImageValidationStatus.invalid;
+  if (width > _maxImageDimension || height > _maxImageDimension ||
+      width * height > _maxImagePixels) {
+    return ImageValidationStatus.resourceLimited;
+  }
+  return null;
+}
+
+final _crcTable = List<int>.generate(256, (value) {
+  var crc = value;
+  for (var bit = 0; bit < 8; bit++) {
+    crc = (crc >> 1) ^ ((crc & 1) == 1 ? 0xedb88320 : 0);
+  }
+  return crc;
+}, growable: false);
+
+int _pngCrc(List<int> bytes, int start, int end) {
+  var crc = 0xffffffff;
+  for (var i = start; i < end; i++) {
+    crc = (crc >> 8) ^ _crcTable[(crc ^ bytes[i]) & 0xff];
+  }
+  return (crc ^ 0xffffffff) & 0xffffffff;
+}
+
+// Provisional work limits, not a total process or decoder memory guarantee.
+// 192 MiB allows an approximately 48 MP RGBA scanner image.
+const _maxDecodePixelBytes = 192 * 1024 * 1024;
+const _maxPngInflatedBytes = 192 * 1024 * 1024;
+const _maxPngChunks = 8192;
+
+class _PngScanlineSink implements Sink<List<int>> {
+  final int rowBytes;
+  final int expected;
+  int count = 0;
+  int _adlerA = 1;
+  int _adlerB = 0;
+  int get adler => (_adlerB << 16) | _adlerA;
+  _PngScanlineSink(this.rowBytes, this.expected);
+
+  @override
+  void add(List<int> bytes) {
+    if (bytes.length > expected - count) {
+      throw const FormatException('PNG inflation exceeds expected scanlines.');
+    }
+    for (var offset = 0; offset < bytes.length; offset += 5552) {
+      final end = min(offset + 5552, bytes.length);
+      for (var i = offset; i < end; i++) {
+        _adlerA += bytes[i];
+        _adlerB += _adlerA;
+      }
+      _adlerA %= 65521;
+      _adlerB %= 65521;
+    }
+    var pos = 0;
+    while (pos < bytes.length) {
+      final rowOffset = count % rowBytes;
+      if (rowOffset == 0 && bytes[pos] > 4) {
+        throw const FormatException('Invalid PNG scanline filter.');
+      }
+      final n = min(rowBytes - rowOffset, bytes.length - pos);
+      pos += n;
+      count += n;
+    }
+  }
+
+  @override
+  void close() {
+    if (count != expected) throw const FormatException('Incomplete PNG scanlines.');
+  }
+}
+
+// This preflight constrains emitted IDAT bytes before calling the existing
+// decoder. The Dart inflater itself has no documented total allocation limit.
+ImageValidationStatus? _pngPayloadStatus(Uint8List bytes) {
+  final width = _bigEndian(bytes, 16, 4), height = _bigEndian(bytes, 20, 4);
+  final depth = bytes[24], color = bytes[25];
+  if (bytes[28] != 0) return ImageValidationStatus.unsupported;
+  final channels = <int, int>{0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]!;
+  final rowBytes = (width * channels * depth + 7) ~/ 8 + 1;
+  final expected = rowBytes * height;
+  if (expected > _maxPngInflatedBytes) return ImageValidationStatus.resourceLimited;
+  final ranges = <(int, int)>[];
+  var offset = 8, count = 0;
+  var seenHeader = false, seenData = false, endedData = false;
+  while (offset < bytes.length) {
+    if (++count > _maxPngChunks) return ImageValidationStatus.resourceLimited;
+    if (bytes.length - offset < 12) return ImageValidationStatus.invalid;
+    final length = _bigEndian(bytes, offset, 4);
+    if (length > bytes.length - offset - 12) return ImageValidationStatus.invalid;
+    final typeStart = offset + 4;
+    final start = offset + 8, end = start + length;
+    if (_pngCrc(bytes, typeStart, end) != _bigEndian(bytes, end, 4)) {
+      return ImageValidationStatus.invalid;
+    }
+    final type = String.fromCharCodes(bytes.sublist(typeStart, start));
+    if (!seenHeader) {
+      if (type != 'IHDR' || length != 13) return ImageValidationStatus.invalid;
+      seenHeader = true;
+    } else if (type == 'IHDR') {
+      return ImageValidationStatus.invalid;
+    } else if (type == 'acTL' || type == 'fcTL' || type == 'fdAT') {
+      return ImageValidationStatus.unsupported;
+    } else if (type == 'IDAT') {
+      if (endedData) return ImageValidationStatus.invalid;
+      seenData = true;
+      ranges.add((start, end));
+    } else {
+      if (seenData) endedData = true;
+      if (type == 'IEND') {
+        if (length != 0 || !seenData || end + 4 != bytes.length) return ImageValidationStatus.invalid;
+        break;
+      }
+      if (bytes[typeStart] >= 65 && bytes[typeStart] <= 90 && type != 'PLTE') {
+        return ImageValidationStatus.unsupported;
+      }
+    }
+    offset = end + 4;
+  }
+  if (!seenData || offset >= bytes.length ||
+      !listEquals(bytes.sublist(offset + 4, offset + 8), [73, 69, 78, 68])) {
+    return ImageValidationStatus.invalid;
+  }
+  final first = <int>[], last = <int>[];
+  for (final (start, end) in ranges) {
+    for (var i = start; i < end && first.length < 2; i++) { first.add(bytes[i]); }
+  }
+  for (final (start, end) in ranges.reversed) {
+    for (var i = end - 1; i >= start && last.length < 4; i--) { last.add(bytes[i]); }
+  }
+  if (first.length != 2 || last.length != 4 ||
+      (first[0] & 15) != 8 || (first[0] >> 4) > 7 ||
+      ((first[0] << 8) | first[1]) % 31 != 0 || (first[1] & 32) != 0) {
+    return ImageValidationStatus.invalid;
+  }
+  final expectedAdler = (last[3] << 24) | (last[2] << 16) | (last[1] << 8) | last[0];
+  final sink = _PngScanlineSink(rowBytes, expected);
+  try {
+    final decoder = ZLibDecoder().startChunkedConversion(sink);
+    for (final (start, end) in ranges) {
+      for (var pos = start; pos < end; pos += 1024) {
+        decoder.add(Uint8List.sublistView(bytes, pos, min(pos + 1024, end)));
+      }
+    }
+    decoder.close();
+    if (sink.count != expected || sink.adler != expectedAdler) return ImageValidationStatus.invalid;
+    return null;
+  } catch (_) {
+    return ImageValidationStatus.invalid;
+  }
+}
+
+ImageValidationStatus? _decoderPreflight(Uint8List bytes) {
+  final isPng = bytes.length >= 8 && bytes[0] == 137 && bytes[1] == 80;
+  int width, height, bytesPerPixel;
+  if (isPng) {
+    width = _bigEndian(bytes, 16, 4);
+    height = _bigEndian(bytes, 20, 4);
+    bytesPerPixel = bytes[24] == 16 ? 8 : 4;
+  } else {
+    // JPEG headers already passed _inspectImageHeader. Find the first SOF
+    // without decoding entropy data, then require a terminal EOI marker.
+    var pos = 2;
+    width = 0;
+    height = 0;
+    while (pos < bytes.length) {
+      if (bytes[pos++] != 0xff) return ImageValidationStatus.invalid;
+      while (pos < bytes.length && bytes[pos] == 0xff) { pos++; }
+      if (pos >= bytes.length) return ImageValidationStatus.invalid;
+      final marker = bytes[pos++];
+      if (marker == 1) continue;
+      if (pos + 2 > bytes.length) return ImageValidationStatus.invalid;
+      final length = _bigEndian(bytes, pos, 2);
+      if (length < 2 || pos + length > bytes.length) return ImageValidationStatus.invalid;
+      if (marker == 0xc0 || marker == 0xc1 || marker == 0xc2) {
+        height = _bigEndian(bytes, pos + 3, 2);
+        width = _bigEndian(bytes, pos + 5, 2);
+        break;
+      }
+      pos += length;
+    }
+    if (width == 0 || height == 0 || bytes.length < 4 ||
+        bytes[bytes.length - 2] != 0xff || bytes.last != 0xd9) {
+      return ImageValidationStatus.invalid;
+    }
+    bytesPerPixel = 4;
+  }
+  if (width * height * bytesPerPixel > _maxDecodePixelBytes) {
+    return ImageValidationStatus.resourceLimited;
+  }
+  return isPng ? _pngPayloadStatus(bytes) : null;
+}
+
+// Only JPEG and PNG headers are classified for decoding. Other formats stay
+// accessible but unverified; the filename is never used as a format signal.
+ImageValidationStatus? _inspectImageHeader(List<int> data, int fileLength) {
+  const png = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (data.length >= 4 && listEquals(data.sublist(0, 4), png.sublist(0, 4))) {
+    if (data.length < 33 || !listEquals(data.sublist(0, 8), png) ||
+        _bigEndian(data, 8, 4) != 13 ||
+        !listEquals(data.sublist(12, 16), [73, 72, 68, 82]) ||
+        _pngCrc(data, 12, 29) != _bigEndian(data, 29, 4)) {
+      return ImageValidationStatus.invalid;
+    }
+    final dimensions = _dimensionsStatus(_bigEndian(data, 16, 4), _bigEndian(data, 20, 4));
+    if (dimensions != null) return dimensions;
+    final depth = data[24], color = data[25];
+    final allowed = <int, List<int>>{0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16]};
+    if (!(allowed[color]?.contains(depth) ?? false) || data[26] != 0 || data[27] != 0 || data[28] > 1) {
+      return ImageValidationStatus.invalid;
+    }
+    return null;
+  }
+  if (data.length < 2 || data[0] != 0xff || data[1] != 0xd8) {
+    return ImageValidationStatus.unsupported;
+  }
+  var offset = 2;
+  ImageValidationStatus insufficient() => fileLength > data.length
+      ? ImageValidationStatus.resourceLimited : ImageValidationStatus.invalid;
+  while (true) {
+    if (offset >= data.length) return insufficient();
+    if (data[offset++] != 0xff) return ImageValidationStatus.invalid;
+    while (offset < data.length && data[offset] == 0xff) { offset++; }
+    if (offset >= data.length) return insufficient();
+    final marker = data[offset++];
+    if (marker == 0 || marker == 0xd8 || marker == 0xd9 || marker == 0xda ||
+        (marker >= 0xd0 && marker <= 0xd7)) {
+      return ImageValidationStatus.invalid;
+    }
+    if (marker == 0x01) continue;
+    if (offset + 2 > data.length) return insufficient();
+    final length = _bigEndian(data, offset, 2);
+    if (length < 2 || offset + length > fileLength) return ImageValidationStatus.invalid;
+    if (offset + length > data.length) return insufficient();
+    final isSof = marker >= 0xc0 && marker <= 0xcf &&
+        marker != 0xc4 && marker != 0xc8 && marker != 0xcc;
+    if (isSof) {
+      if (length < 8) return ImageValidationStatus.invalid;
+      final components = data[offset + 7];
+      if (components == 0 || length != 8 + components * 3) return ImageValidationStatus.invalid;
+      final dimensions = _dimensionsStatus(_bigEndian(data, offset + 5, 2), _bigEndian(data, offset + 3, 2));
+      if (dimensions != null) return dimensions;
+      if (!const [0xc0, 0xc1, 0xc2].contains(marker)) return ImageValidationStatus.unsupported;
+      return null;
+    }
+    offset += length;
+  }
+}
+
+// Null means the bounded header gate passed, not that the image is decoded or
+// valid. The installed decoder still has unbounded internal allocations.
+Future<ImageValidationStatus?> _imageHeaderStatus(File file, FileStat stat) async {
+  if (stat.type != FileSystemEntityType.file) return ImageValidationStatus.unreadable;
+  if (stat.size == 0) return ImageValidationStatus.invalid;
+  if (stat.size > _maxEncodedImageBytes) return ImageValidationStatus.resourceLimited;
+  final input = await file.open(mode: FileMode.read);
+  try {
+    final data = await input.read(min(stat.size, _maxImageHeaderBytes));
+    if (data.length != min(stat.size, _maxImageHeaderBytes) || !_sameImageStat(stat, await file.stat())) {
+      return ImageValidationStatus.changed;
+    }
+    return _inspectImageHeader(data, stat.size);
+  } finally {
+    await input.close();
+  }
+}
+
+// Preflight the exact staged file without invoking an image decoder.
+Future<ImageValidationStatus?> _stagedPayloadPreflight(String path) async {
   try {
     final file = File(path);
-    if (!await file.exists() || await file.length() == 0) return false;
-    return img.decodeImage(await file.readAsBytes()) != null;
+    final stat = await file.stat();
+    final header = await _imageHeaderStatus(file, stat);
+    if (header != null) return header;
+    final input = await file.open(mode: FileMode.read);
+    late Uint8List bytes;
+    try {
+      bytes = await input.read(stat.size + 1);
+    } finally {
+      await input.close();
+    }
+    if (bytes.length != stat.size || !_sameImageStat(stat, await file.stat())) {
+      return ImageValidationStatus.changed;
+    }
+    final result = _decoderPreflight(bytes);
+    if (!_sameImageStat(stat, await file.stat())) return ImageValidationStatus.changed;
+    return result;
+  } on FormatException {
+    return ImageValidationStatus.invalid;
   } catch (_) {
-    return false;
+    return ImageValidationStatus.unreadable;
+  }
+}
+
+// One isolate at a time moves work off the UI thread but does not constrain the
+// decoder's inflation, allocations, processing time or overall process memory.
+Future<ImageValidationStatus> _pageValidation(String path) async {
+  try {
+    final file = File(path);
+    final stat = await file.stat();
+    final header = await _imageHeaderStatus(file, stat);
+    if (header != null) return header;
+    final input = await file.open(mode: FileMode.read);
+    late Uint8List bytes;
+    try {
+      bytes = await input.read(stat.size + 1);
+    } finally {
+      await input.close();
+    }
+    if (bytes.length != stat.size || !_sameImageStat(stat, await file.stat())) {
+      return ImageValidationStatus.changed;
+    }
+    final payload = _decoderPreflight(bytes);
+    if (payload != null) return payload;
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (!_sameImageStat(stat, await file.stat())) return ImageValidationStatus.changed;
+      return decoded == null ? ImageValidationStatus.invalid : ImageValidationStatus.decoded;
+    } catch (_) {
+      return ImageValidationStatus.invalid;
+    }
+  } on FormatException {
+    return ImageValidationStatus.invalid;
+  } catch (_) {
+    return ImageValidationStatus.unreadable;
   }
 }
 
@@ -1280,6 +1623,9 @@ class DocumentStorageService {
       if (sourceStat.type != FileSystemEntityType.file || sourceStat.size == 0) {
         throw const FormatException('Source page is missing or empty.');
       }
+      if (sourceStat.size > _maxEncodedImageBytes) {
+        throw ImageValidationException(ImageValidationStatus.resourceLimited);
+      }
       final destination = File(
         '${directory.path}/${prefix}_${i + 1}${_getFileExtension(source.path)}',
       );
@@ -1290,7 +1636,12 @@ class DocumentStorageService {
       // Flush the new page before publishing metadata that references it.
       final sink = await destination.open(mode: FileMode.write);
       try {
+        var copied = 0;
         await for (final chunk in source.openRead()) {
+          copied += chunk.length;
+          if (copied > _maxEncodedImageBytes) {
+            throw ImageValidationException(ImageValidationStatus.resourceLimited);
+          }
           await sink.writeFrom(chunk);
           await _checkpoint('pageCopyChunk');
         }
@@ -1304,6 +1655,10 @@ class DocumentStorageService {
     }
     for (var i = 0; i < sources.length; i++) {
       await _verifyStagedCopy(File(sources[i]), File(paths[i]), sourceStats[i]);
+      final status = await compute(_stagedPayloadPreflight, paths[i]);
+      if (status != null && status != ImageValidationStatus.unsupported) {
+        throw ImageValidationException(status);
+      }
     }
     return paths;
   }
@@ -1483,13 +1838,26 @@ class DocumentStorageService {
     return _unhealthy(await _loadUnlocked(root));
   });
 
+  /// Reports decoder and preflight outcomes without altering stored bytes.
+  static Future<Map<String, ImageValidationStatus>> inspectPageValidation() =>
+      _serialized(() async {
+        final root = await _getDocumentsFolder();
+        final result = <String, ImageValidationStatus>{};
+        for (final document in await _loadUnlocked(root)) {
+          for (final path in document.pagePaths) {
+            result[path] = await compute(_pageValidation, path);
+          }
+        }
+        return result;
+      });
+
   static Future<List<String>> _unhealthy(
     List<ScannedDocument> documents,
   ) async {
     final unhealthy = <String>[];
     for (final document in documents) {
       for (final path in document.pagePaths) {
-        if (!await compute(_pageIsHealthy, path)) unhealthy.add(path);
+        if (await compute(_pageValidation, path) != ImageValidationStatus.decoded) unhealthy.add(path);
       }
     }
     return unhealthy;
