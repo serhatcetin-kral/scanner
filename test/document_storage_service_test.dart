@@ -165,7 +165,7 @@ void main() {
   );
 
   test(
-    'failed multi-page staging is collected without touching source',
+    'failed multi-page staging remains protected without touching source',
     () async {
       await expectLater(
         DocumentStorageService.saveDocument(
@@ -174,13 +174,15 @@ void main() {
         ),
         throwsFormatException,
       );
-      final journal = jsonDecode(
-        await File('${root.path}/cleanup.json').readAsString(),
-      ) as List;
-      final staged = File('${root.path}/${journal.single}');
+      final manifestFile = (await root.list().toList()).singleWhere(
+        (e) => e.path.contains('transaction.v1.') && e.path.endsWith('.json'),
+      );
+      final manifest = jsonDecode(await File(manifestFile.path).readAsString());
+      final staged = File('${root.path}/${manifest['plannedPages'].first}');
       expect(await staged.exists(), isTrue);
       await DocumentStorageService.collectGarbage();
-      expect(await staged.exists(), isFalse);
+      expect(await staged.exists(), isTrue);
+      expect(await File(manifestFile.path).exists(), isTrue);
       expect(await source.exists(), isTrue);
     },
   );
@@ -206,7 +208,7 @@ void main() {
     () async {
       await save('A');
       final old = (await DocumentStorageService.loadDocuments()).single;
-      failure = 'cleanupJournalCommit';
+      failure = 'manifestReadback';
       await expectLater(
         DocumentStorageService.deleteDocument(old),
         throwsA(isA<FileSystemException>()),
@@ -261,10 +263,9 @@ void main() {
     await save('B');
     expect(await File(a.pagePaths.single).exists(), isTrue);
     expect((await DocumentStorageService.loadDocuments()).single.name, 'B');
-    expect(
-      await File('${root.path}/cleanup.json').readAsString(),
-      contains(a.id),
-    );
+    final authorities = (await root.list().toList())
+        .where((e) => e.path.contains('retirement-authority.') && e.path.endsWith('.json'));
+    expect(authorities, hasLength(1));
     await DocumentStorageService.configureForTesting(null);
     failure = null;
     await DocumentStorageService.configureForTesting(root, fault: fault);

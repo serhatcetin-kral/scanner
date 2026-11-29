@@ -48,7 +48,8 @@ void main() {
         expect(await page('old.png').readAsBytes(), [4, 5]);
         expect(await evidence.readAsBytes(), bytes);
       }
-      expect(await page('other.png').exists(), isFalse);
+      // A legacy journal entry is not verified retirement authority.
+      expect(await page('other.png').exists(), isTrue);
     });
   }
 

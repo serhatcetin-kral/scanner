@@ -42,13 +42,18 @@ class LegacyJournalInspection {
   final List<String> reasons;
   final bool deferCollection;
 
-  LegacyJournalInspection._(Set<String> paths, Map<String, List<int>> bytes,
-      List<String> reasons, this.deferCollection)
-      : protectedPaths = Set.unmodifiable(paths),
-        evidenceBytes = Map.unmodifiable(bytes.map(
+  LegacyJournalInspection._(
+    Set<String> paths,
+    Map<String, List<int>> bytes,
+    List<String> reasons,
+    this.deferCollection,
+  ) : protectedPaths = Set.unmodifiable(paths),
+      evidenceBytes = Map.unmodifiable(
+        bytes.map(
           (name, value) => MapEntry(name, List<int>.unmodifiable(value)),
-        )),
-        reasons = List.unmodifiable(reasons);
+        ),
+      ),
+      reasons = List.unmodifiable(reasons);
 }
 
 class DocumentStorageService {
@@ -111,7 +116,6 @@ class DocumentStorageService {
       !value.contains('\u0000');
 
   // This namespace is deliberately separate from the legacy cleanup journal.
-  // It is not yet used by production storage operations.
   static const _transactionPrefix = 'transaction.v1.';
   static const _maxManifestBytes = 16 * 1024 * 1024;
 
@@ -198,13 +202,26 @@ class DocumentStorageService {
   }
 
   static const _transactionPhases = [
-    'prepared', 'copying', 'validated', 'metadata-prepared', 'committed',
+    'prepared',
+    'copying',
+    'validated',
+    'metadata-prepared',
+    'committed',
   ];
 
-  static bool _compatibleRevisions(Map<String, dynamic> a, Map<String, dynamic> b) {
-    final left = Map<String, dynamic>.from(a)..remove('phase')..remove('revision');
-    final right = Map<String, dynamic>.from(b)..remove('phase')..remove('revision');
-    if (left.length != right.length || !left.keys.every(right.containsKey)) return false;
+  static bool _compatibleRevisions(
+    Map<String, dynamic> a,
+    Map<String, dynamic> b,
+  ) {
+    final left = Map<String, dynamic>.from(a)
+      ..remove('phase')
+      ..remove('revision');
+    final right = Map<String, dynamic>.from(b)
+      ..remove('phase')
+      ..remove('revision');
+    if (left.length != right.length || !left.keys.every(right.containsKey)) {
+      return false;
+    }
     for (final key in left.keys) {
       if (jsonEncode(left[key]) != jsonEncode(right[key])) return false;
     }
@@ -212,12 +229,16 @@ class DocumentStorageService {
     final br = b['revision'] as int;
     final ap = _transactionPhases.indexOf(a['phase'] as String);
     final bp = _transactionPhases.indexOf(b['phase'] as String);
-    return (ar == br && ap == bp) || (ar < br && ap < bp) || (br < ar && bp < ap);
+    return (ar == br && ap == bp) ||
+        (ar < br && ap < bp) ||
+        (br < ar && bp < ap);
   }
 
   // All revisions are retained; differing immutable intent or non-monotonic
   // phases and revisions are ambiguous and fail closed.
-  static Future<Map<String, List<Map<String, dynamic>>>> _discoverTransactions(Directory root) async {
+  static Future<Map<String, List<Map<String, dynamic>>>> _discoverTransactions(
+    Directory root,
+  ) async {
     final evidence = <String, List<Map<String, dynamic>>>{};
     final pattern = RegExp(r'^transaction\.v1\.([0-9a-f]{32})\.json(\.tmp)?$');
     await for (final entity in root.list(followLinks: false)) {
@@ -225,22 +246,36 @@ class DocumentStorageService {
       if (!name.startsWith('transaction.')) continue;
       final match = pattern.firstMatch(name);
       if (match == null) {
-        throw FormatException('Cleanup deferred: unknown transaction evidence in $name.');
+        throw FormatException(
+          'Cleanup deferred: unknown transaction evidence in $name.',
+        );
       }
       final id = match.group(1)!;
       try {
         final manifest = await _readTransactionManifest(
-          root, id, temporary: match.group(2) != null,
+          root,
+          id,
+          temporary: match.group(2) != null,
         );
         final revisions = evidence.putIfAbsent(id, () => []);
-        if (revisions.any((previous) => !_compatibleRevisions(previous, manifest))) {
-          throw FormatException('Cleanup deferred: conflicting transaction evidence for $id.');
+        if (revisions.any(
+          (previous) => !_compatibleRevisions(previous, manifest),
+        )) {
+          throw FormatException(
+            'Cleanup deferred: conflicting transaction evidence for $id.',
+          );
         }
         revisions.add(manifest);
       } on FormatException catch (error) {
-        throw FormatException('Cleanup deferred: invalid transaction evidence in $name: $error');
+        throw FormatException(
+          'Cleanup deferred: invalid transaction evidence in $name: $error',
+        );
       } on FileSystemException catch (error) {
-        throw FileSystemException('Cleanup deferred: unreadable transaction evidence in $name.', error.path, error.osError);
+        throw FileSystemException(
+          'Cleanup deferred: unreadable transaction evidence in $name.',
+          error.path,
+          error.osError,
+        );
       }
     }
     return evidence;
@@ -252,10 +287,16 @@ class DocumentStorageService {
     for (final revisions in evidence.values) {
       for (final manifest in revisions) {
         for (final key in ['plannedPages', 'retirementPages']) {
-          protected.addAll((manifest[key] as List).cast<String>().map((path) => '${root.path}/$path'));
+          protected.addAll(
+            (manifest[key] as List).cast<String>().map(
+              (path) => '${root.path}/$path',
+            ),
+          );
         }
         for (final key in ['before', 'intended']) {
-          protected.addAll(_decode(manifest[key] as String, root).expand((d) => d.pagePaths));
+          protected.addAll(
+            _decode(manifest[key] as String, root).expand((d) => d.pagePaths),
+          );
         }
       }
     }
@@ -307,10 +348,108 @@ class DocumentStorageService {
     }
     await _checkpoint('manifestRename');
     await temp.rename(target.path);
+    final published = await _readTransactionManifest(root, transactionId);
+    if (jsonEncode(published) != jsonEncode(value)) {
+      throw const FormatException('Published manifest verification failed.');
+    }
     return transactionId;
   }
 
-  /// Test access only; production operations do not yet use manifests.
+  // Publish one monotonic revision without overwriting interrupted evidence.
+  static Future<void> _advanceTransaction(Directory root, String id, String phase) async {
+    final current = await _readTransactionManifest(root, id);
+    final nextIndex = _transactionPhases.indexOf(phase);
+    if (nextIndex != _transactionPhases.indexOf(current['phase'] as String) + 1) {
+      throw StateError('Invalid transaction phase transition.');
+    }
+    final next = {...current, 'phase': phase, 'revision': (current['revision'] as int) + 1};
+    _validateManifest(next, root);
+    final bytes = utf8.encode(jsonEncode(next));
+    final file = File('${root.path}/$_transactionPrefix$id.json');
+    final temp = File('${file.path}.tmp');
+    await temp.create(exclusive: true);
+    await _checkpoint('revisionTempCreated');
+    final output = await temp.open(mode: FileMode.write);
+    try {
+      await output.writeFrom(bytes);
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+    if (!listEquals(bytes, await temp.readAsBytes())) {
+      throw const FormatException('Transaction revision readback failed.');
+    }
+    final readback = await _readTransactionManifest(root, id, temporary: true);
+    if (!_compatibleRevisions(current, readback)) {
+      throw const FormatException('Conflicting transaction revision.');
+    }
+    await _checkpoint('revisionRename');
+    await temp.rename(file.path);
+    if (!listEquals(bytes, await file.readAsBytes())) {
+      throw const FormatException('Transaction revision publication failed.');
+    }
+  }
+
+  static Future<void> _beforeMetadataMutation(Directory root) async {
+    await _reconcileTransactions(root);
+    // Do not obscure proof of a commit that could not yet be reconciled.
+    final transactions = await _discoverTransactions(root);
+    final primary = File('${root.path}/$_metadataFileName');
+    if (await FileSystemEntity.type(primary.path, followLinks: false) != FileSystemEntityType.file) return;
+    final bytes = await primary.readAsBytes();
+    for (final revisions in transactions.values) {
+      for (final record in revisions) {
+        if (_transactionPhases.indexOf(record['phase'] as String) >= 3 &&
+            listEquals(bytes, utf8.encode(record['intended'] as String))) {
+          throw StateError('Recovery required before changing committed metadata.');
+        }
+      }
+    }
+  }
+
+  static Future<void> _commitTransactionMetadata(
+    Directory root, String id, List<ScannedDocument> documents,
+  ) async {
+    final intended = _encode(documents);
+    try {
+      await _saveMetadata(root, documents);
+    } catch (error, stack) {
+      List<int> actual;
+      try {
+        actual = await File('${root.path}/$_metadataFileName').readAsBytes();
+      } catch (_) {
+        throw StateError('Metadata commit outcome is indeterminate; recovery required.');
+      }
+      if (!listEquals(actual, utf8.encode(intended))) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
+    await _finishTransaction(root, id, intended);
+  }
+
+  static Future<void> _finishTransaction(Directory root, String id, String intended) async {
+    final primary = File('${root.path}/$_metadataFileName');
+    List<int> primaryBytes;
+    try {
+      primaryBytes = await primary.readAsBytes();
+    } catch (_) {
+      throw StateError('Metadata commit outcome is indeterminate; recovery required.');
+    }
+    if (!listEquals(primaryBytes, utf8.encode(intended))) {
+      throw StateError('Metadata commit could not be verified; recovery required.');
+    }
+    // The primary is confirmed. Subsequent bookkeeping must not turn a saved
+    // document into an apparent failed save; retained evidence allows retry.
+    try {
+      await _advanceTransaction(root, id, 'committed');
+      await _reconcileTransactions(root);
+    } catch (_) {
+      // Retain evidence for reconciliation.
+
+    }
+  }
+
+  /// Test access to manifest publication.
   @visibleForTesting
   static Future<String> createTransactionManifestForTesting(
     Map<String, dynamic> fields, {
@@ -345,7 +484,9 @@ class DocumentStorageService {
       throw const FormatException('Retirement candidate store too large.');
     }
     final value = jsonDecode(utf8.decode(bytes));
-    if (value is! Map || value.length != 2 || value['version'] != 1 ||
+    if (value is! Map ||
+        value.length != 2 ||
+        value['version'] != 1 ||
         value['paths'] is! List) {
       throw const FormatException('Invalid retirement candidate store.');
     }
@@ -396,10 +537,9 @@ class DocumentStorageService {
     final current = await _readRetirementCandidates(root);
     final next = {...current, ...additions}..removeAll(removals);
     if (setEquals(current, next)) return;
-    final bytes = utf8.encode(jsonEncode({
-      'version': 1,
-      'paths': next.toList()..sort(),
-    }));
+    final bytes = utf8.encode(
+      jsonEncode({'version': 1, 'paths': next.toList()..sort()}),
+    );
     if (bytes.length > _maxRetirementBytes) {
       throw const FormatException('Retirement candidate store too large.');
     }
@@ -442,76 +582,275 @@ class DocumentStorageService {
     await _changeRetirementCandidates(_testRoot!, add: add, remove: remove);
   });
 
-  // Reconciliation only transfers proven retirement intent into bookkeeping.
-  // Evidence is deliberately retained, and no page deletion is performed.
+  // Each record preserves the confirmed transaction and exact primary bytes.
+  // Path-only v1 candidates are never used to construct these records.
+  static const _authorityPrefix = 'retirement-authority.v1.';
+
+  static void _validateRetirementAuthority(Map<String, dynamic> value, Directory root) {
+    if (value.length != 3 || value['version'] != 1 ||
+        value['manifest'] is! Map<String, dynamic> || value['verifiedPrimary'] is! String) {
+      throw const FormatException('Invalid retirement authority.');
+    }
+    final manifest = value['manifest'] as Map<String, dynamic>;
+    _validateManifest(manifest, root);
+    if (manifest['writer'] != 'production.v1' ||
+        !const ['replace', 'delete'].contains(manifest['operation']) ||
+        _transactionPhases.indexOf(manifest['phase'] as String) < 3 ||
+        manifest['before'] == manifest['intended'] ||
+        value['verifiedPrimary'] != manifest['intended']) {
+      throw const FormatException('Invalid retirement authority evidence.');
+    }
+    final before = _decode(manifest['before'] as String, root);
+    final intended = _decode(manifest['intended'] as String, root);
+    final id = manifest['documentId'] as String;
+    final oldDocs = before.where((d) => d.id == id).toList();
+    final newDocs = intended.where((d) => d.id == id).toList();
+    if (oldDocs.length != 1 ||
+        (manifest['operation'] == 'delete' ? newDocs.isNotEmpty : newDocs.length != 1)) {
+      throw const FormatException('Invalid retirement authority document.');
+    }
+    final afterPaths = intended.expand((d) => d.pagePaths).toSet();
+    final expected = oldDocs.single.pagePaths.where((p) => !afterPaths.contains(p))
+        .map((p) => '$id/${_fileName(p)}').toSet();
+    if (expected.isEmpty || !setEquals(expected, (manifest['retirementPages'] as List).cast<String>().toSet())) {
+      throw const FormatException('Invalid retirement authority paths.');
+    }
+  }
+
+  static Future<Map<String, Map<String, dynamic>>> _checkRetirementAuthorities(Directory root) async {
+    final records = <String, Map<String, dynamic>>{};
+    final pattern = RegExp(r'^retirement-authority\.v1\.([0-9a-f]{32})\.json$');
+    await for (final entity in root.list(followLinks: false)) {
+      final name = _fileName(entity.path);
+      if (!name.startsWith('retirement-authority.')) continue;
+      final match = pattern.firstMatch(name);
+      if (match == null || await FileSystemEntity.type(entity.path, followLinks: false) != FileSystemEntityType.file ||
+          await File(entity.path).length() > _maxManifestBytes) {
+        throw const FormatException('Interrupted or invalid retirement authority.');
+      }
+      final value = jsonDecode(await File(entity.path).readAsString());
+      if (value is! Map<String, dynamic>) throw const FormatException('Invalid retirement authority.');
+      _validateRetirementAuthority(value, root);
+      if ((value['manifest'] as Map)['id'] != match.group(1)) {
+        throw const FormatException('Retirement authority identity mismatch.');
+      }
+      records[entity.path] = value;
+    }
+    return records;
+  }
+
+  static Future<void> _publishRetirementAuthority(
+      Directory root, Map<String, dynamic> manifest, List<int> primaryBytes) async {
+    final value = <String, dynamic>{
+      'version': 1, 'manifest': manifest, 'verifiedPrimary': utf8.decode(primaryBytes),
+    };
+    _validateRetirementAuthority(value, root);
+    final bytes = utf8.encode(jsonEncode(value));
+    if (bytes.length > _maxManifestBytes) throw const FormatException('Retirement authority too large.');
+    final target = File('${root.path}/$_authorityPrefix${manifest['id']}.json');
+    final temp = File('${target.path}.tmp');
+    if (await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw const FormatException('Interrupted retirement authority publication.');
+    }
+    final type = await FileSystemEntity.type(target.path, followLinks: false);
+    if (type != FileSystemEntityType.notFound) {
+      if (type != FileSystemEntityType.file || !listEquals(await target.readAsBytes(), bytes)) {
+        throw const FormatException('Conflicting retirement authority.');
+      }
+      return;
+    }
+    await temp.create(exclusive: true);
+    await _checkpoint('authorityTempCreated');
+    final output = await temp.open(mode: FileMode.write);
+    try {
+      await output.writeFrom(bytes);
+      await _checkpoint('authorityWritten');
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+    if (!listEquals(bytes, await temp.readAsBytes())) {
+      throw const FormatException('Retirement authority readback failed.');
+    }
+    await _checkpoint('authorityRename');
+    await temp.rename(target.path);
+    if (!listEquals(bytes, await target.readAsBytes())) {
+      throw const FormatException('Retirement authority publication failed.');
+    }
+  }
+
+  // Reconciliation transfers proven retirement intent into bookkeeping.
+  // Only redundant completed evidence is retired; no pages are deleted.
   static Future<List<String>> _reconcileTransactions(Directory root) async {
     final diagnostics = <String>[];
     try {
       final transactions = await _discoverTransactions(root);
+      await _checkRetirementAuthorities(root);
       if (transactions.isEmpty) return diagnostics;
       final legacy = await _inspectLegacyJournals(root);
       if (legacy.deferCollection) {
-        return ['Recovery required: uncertain legacy journal evidence.', ...legacy.reasons];
+        return [
+          'Recovery required: uncertain legacy journal evidence.',
+          ...legacy.reasons,
+        ];
       }
       await _protectedPages(root);
       final primary = File('${root.path}/$_metadataFileName');
-      if (await FileSystemEntity.type(primary.path, followLinks: false) != FileSystemEntityType.file ||
+      if (await FileSystemEntity.type(primary.path, followLinks: false) !=
+              FileSystemEntityType.file ||
           await primary.length() > _maxManifestBytes ~/ 2) {
-        return ['Recovery required: primary metadata is missing or unreadable.'];
+        return [
+          'Recovery required: primary metadata is missing or unreadable.',
+        ];
       }
       final primaryBytes = await primary.readAsBytes();
       final additions = <String>{};
-      final matching = transactions.values.where((revisions) =>
-          listEquals(primaryBytes, utf8.encode(revisions.first['intended'] as String))).length;
+      final completed = <MapEntry<String, Map<String, dynamic>>>[];
+      final matching = transactions.values
+          .where(
+            (revisions) => listEquals(
+              primaryBytes,
+              utf8.encode(revisions.first['intended'] as String),
+            ),
+          )
+          .length;
       for (final entry in transactions.entries) {
         final revisions = entry.value.toList()
-          ..sort((a, b) => (a['revision'] as int).compareTo(b['revision'] as int));
+          ..sort(
+            (a, b) => (a['revision'] as int).compareTo(b['revision'] as int),
+          );
         final record = revisions.last;
-        final published = File('${root.path}/$_transactionPrefix${entry.key}.json');
-        if (await FileSystemEntity.type(published.path, followLinks: false) != FileSystemEntityType.file) {
-          diagnostics.add('${entry.key}: pending unpublished transaction evidence.');
+        final published = File(
+          '${root.path}/$_transactionPrefix${entry.key}.json',
+        );
+        if (await FileSystemEntity.type(published.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+          diagnostics.add(
+            '${entry.key}: pending unpublished transaction evidence.',
+          );
           continue;
         }
         final before = record['before'] as String;
         final intended = record['intended'] as String;
         final phase = _transactionPhases.indexOf(record['phase'] as String);
-        if (before == intended || !listEquals(primaryBytes, utf8.encode(intended)) || phase < 3) {
-          diagnostics.add('${entry.key}: pending or uncertain commit; evidence retained.');
+        if (before == intended ||
+            !listEquals(primaryBytes, utf8.encode(intended)) ||
+            phase < 3) {
+          diagnostics.add(
+            '${entry.key}: pending or uncertain commit; evidence retained.',
+          );
           continue;
         }
         if (matching != 1) {
-          diagnostics.add('${entry.key}: recovery required; multiple transactions match primary metadata.');
+          diagnostics.add(
+            '${entry.key}: recovery required; multiple transactions match primary metadata.',
+          );
           continue;
         }
-        final beforePaths = _decode(before, root).expand((d) => d.pagePaths).toSet();
-        final intendedPaths = _decode(intended, root).expand((d) => d.pagePaths).toSet();
+        final beforePaths = _decode(
+          before,
+          root,
+        ).expand((d) => d.pagePaths).toSet();
+        final intendedPaths = _decode(
+          intended,
+          root,
+        ).expand((d) => d.pagePaths).toSet();
         final retired = (record['retirementPages'] as List).cast<String>();
         final planned = (record['plannedPages'] as List).cast<String>();
         var complete = true;
         for (final path in planned) {
           final parent = '${root.path}/${path.split('/').first}';
           final file = File('${root.path}/$path');
-          if (await FileSystemEntity.type(parent, followLinks: false) != FileSystemEntityType.directory ||
-              await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file ||
+          if (await FileSystemEntity.type(parent, followLinks: false) !=
+                  FileSystemEntityType.directory ||
+              await FileSystemEntity.type(file.path, followLinks: false) !=
+                  FileSystemEntityType.file ||
               await file.length() == 0) {
             complete = false;
             break;
           }
         }
         if (!complete) {
-          diagnostics.add('${entry.key}: recovery required; staged page is missing or empty.');
+          diagnostics.add(
+            '${entry.key}: recovery required; staged page is missing or empty.',
+          );
           continue;
         }
-        if (retired.any((p) => !beforePaths.contains('${root.path}/$p') || intendedPaths.contains('${root.path}/$p')) ||
-            planned.any((p) => !intendedPaths.contains('${root.path}/$p') || beforePaths.contains('${root.path}/$p'))) {
-          diagnostics.add('${entry.key}: recovery required; transaction intent conflicts with metadata.');
+        if (retired.any(
+              (p) =>
+                  !beforePaths.contains('${root.path}/$p') ||
+                  intendedPaths.contains('${root.path}/$p'),
+            ) ||
+            planned.any(
+              (p) =>
+                  !intendedPaths.contains('${root.path}/$p') ||
+                  beforePaths.contains('${root.path}/$p'),
+            )) {
+          diagnostics.add(
+            '${entry.key}: recovery required; transaction intent conflicts with metadata.',
+          );
           continue;
         }
         additions.addAll(retired);
-        diagnostics.add('${entry.key}: commit confirmed; retirement intent retained.');
+        if (record['writer'] == 'production.v1' && revisions.length == 1 &&
+            await FileSystemEntity.type('${published.path}.tmp', followLinks: false) == FileSystemEntityType.notFound) {
+          completed.add(MapEntry(entry.key, record));
+        }
+        diagnostics.add(
+          '${entry.key}: commit confirmed; retirement intent retained.',
+        );
       }
       if (additions.isNotEmpty) {
-        await _changeRetirementCandidates(root, add: additions, remove: const []);
+        await _changeRetirementCandidates(
+          root,
+          add: additions,
+          remove: const [],
+        );
+      }
+      if (completed.isNotEmpty) {
+        final stored = await _readRetirementCandidates(root);
+        if (!stored.containsAll(additions)) {
+          throw const FormatException('Retirement transfer could not be verified.');
+        }
+        for (final entry in completed) {
+          // The intended snapshot must still be the exact primary. The prior
+          // snapshot is normally the backup; when a degraded primary caused
+          // the healthy backup to be retained, preserve that distinct evidence.
+          if (!listEquals(await primary.readAsBytes(),
+              utf8.encode(entry.value['intended'] as String))) {
+            diagnostics.add('${entry.key}: snapshot evidence retained.');
+            continue;
+          }
+          final beforeBytes = utf8.encode(entry.value['before'] as String);
+          final backup = File('${root.path}/$_metadataBackupFileName');
+          final hasBackup = await FileSystemEntity.type(backup.path, followLinks: false) ==
+                  FileSystemEntityType.file &&
+              listEquals(await backup.readAsBytes(), beforeBytes);
+          if (!hasBackup) {
+            var number = DateTime.now().microsecondsSinceEpoch;
+            var archive = File('${root.path}/documents.recovery.$number.json');
+            while (await FileSystemEntity.type(archive.path, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+              archive = File('${root.path}/documents.recovery.${++number}.json');
+            }
+            await archive.create(exclusive: true);
+            final output = await archive.open(mode: FileMode.write);
+            try {
+              await output.writeFrom(beforeBytes);
+              await output.flush();
+            } finally {
+              await output.close();
+            }
+            if (!listEquals(beforeBytes, await archive.readAsBytes())) {
+              throw const FormatException('Transaction snapshot transfer failed.');
+            }
+          }
+          if ((entry.value['retirementPages'] as List).isNotEmpty) {
+            await _publishRetirementAuthority(root, entry.value, await primary.readAsBytes());
+          }
+          await _checkpoint('manifestRetire');
+          await File('${root.path}/$_transactionPrefix${entry.key}.json').delete();
+        }
       }
     } on FormatException catch (error) {
       diagnostics.add('Recovery required: $error');
@@ -522,10 +861,11 @@ class DocumentStorageService {
   }
 
   @visibleForTesting
-  static Future<List<String>> reconcileTransactionsForTesting() => _serialized(() async {
-    if (_testRoot == null) throw StateError('Test root required.');
-    return _reconcileTransactions(_testRoot!);
-  });
+  static Future<List<String>> reconcileTransactionsForTesting() =>
+      _serialized(() async {
+        if (_testRoot == null) throw StateError('Test root required.');
+        return _reconcileTransactions(_testRoot!);
+      });
 
   static bool _isAbsolutePath(String path) =>
       path.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path);
@@ -657,14 +997,25 @@ class DocumentStorageService {
   // Preserve any pre-existing transaction snapshot byte-for-byte before reuse.
   // Recovery archives are already part of the protected reference set. An
   // undecodable snapshot conservatively pauses all cleanup.
-  static Future<void> _preserveInterruptedTemp(File temp, Directory root) async {
-    if (await FileSystemEntity.type(temp.path, followLinks: false) == FileSystemEntityType.notFound) return;
-    if (await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.file) {
-      throw FileSystemException('Temporary snapshot is not a regular file.', temp.path);
+  static Future<void> _preserveInterruptedTemp(
+    File temp,
+    Directory root,
+  ) async {
+    if (await FileSystemEntity.type(temp.path, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      return;
+    }
+    if (await FileSystemEntity.type(temp.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      throw FileSystemException(
+        'Temporary snapshot is not a regular file.',
+        temp.path,
+      );
     }
     var id = DateTime.now().microsecondsSinceEpoch;
     var archive = File('${root.path}/documents.recovery.$id.json');
-    while (await FileSystemEntity.type(archive.path, followLinks: false) != FileSystemEntityType.notFound) {
+    while (await FileSystemEntity.type(archive.path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
       archive = File('${root.path}/documents.recovery.${++id}.json');
     }
     final original = await temp.readAsBytes();
@@ -679,8 +1030,10 @@ class DocumentStorageService {
     String contents,
     Directory root,
   ) async {
-    final initialEmpty = target.path == '${root.path}/$_metadataTempFileName' &&
-        contents == '[]' && await _canInitialize(root);
+    final initialEmpty =
+        target.path == '${root.path}/$_metadataTempFileName' &&
+        contents == '[]' &&
+        await _canInitialize(root);
     if (!initialEmpty) await _preserveInterruptedTemp(target, root);
     await target.writeAsString(contents, flush: true);
     final readBack = await target.readAsString();
@@ -755,8 +1108,6 @@ class DocumentStorageService {
       if (await destination.exists()) {
         throw StateError('Page filename already exists.');
       }
-      // Persist ownership before creating the file, including partial copies.
-      await _track(root, [destination.path]);
       await _checkpoint('pageCopy');
       // Flush the new page before publishing metadata that references it.
       final sink = await destination.open(mode: FileMode.write);
@@ -784,6 +1135,7 @@ class DocumentStorageService {
       throw ArgumentError('A document must contain at least one page.');
     }
     final root = await _getDocumentsFolder();
+    await _beforeMetadataMutation(root);
     final documents = await _loadUnlocked(root);
     final now = DateTime.now();
     var number = now.microsecondsSinceEpoch;
@@ -799,19 +1151,36 @@ class DocumentStorageService {
       if (!await _canInitialize(root)) throw StateError('Recovery required.');
       await _saveMetadata(root, []);
     }
-    await directory.create();
-    // On failure, retain staged files for inspection rather than risk deleting
-    // pages that might be referenced by an interrupted commit.
-    final paths = await _copyPages(root, directory, sourceImagePaths, 'page');
+    final paths = [
+      for (var i = 0; i < sourceImagePaths.length; i++)
+        '${directory.path}/page_${i + 1}${_getFileExtension(sourceImagePaths[i])}',
+    ];
     final document = ScannedDocument(
       id: id,
       name: name.trim(),
       createdAt: now,
       pagePaths: paths,
     );
+    final intended = [document, ...documents];
+    final transaction = await _createTransactionManifest(root, {
+      'writer': 'production.v1',
+      'documentId': id,
+      'operation': 'save',
+      'phase': 'prepared',
+      'revision': 0,
+      'before': await File('${root.path}/$_metadataFileName').readAsString(),
+      'intended': _encode(intended),
+      'plannedPages': paths.map((p) => '$id/${_fileName(p)}').toList(),
+      'retirementPages': <String>[],
+    });
+    await _advanceTransaction(root, transaction, 'copying');
+    await directory.create();
+    await _copyPages(root, directory, sourceImagePaths, 'page');
     await _verifyPages([document]);
+    await _advanceTransaction(root, transaction, 'validated');
     documents.insert(0, document);
-    await _saveMetadata(root, documents);
+    await _advanceTransaction(root, transaction, 'metadata-prepared');
+    await _commitTransactionMetadata(root, transaction, documents);
     await _bestEffortCleanup(root);
     return document;
   });
@@ -821,6 +1190,7 @@ class DocumentStorageService {
     required String newName,
   }) => _serialized(() async {
     final root = await _getDocumentsFolder();
+    await _beforeMetadataMutation(root);
     final documents = await _loadUnlocked(root);
     final index = _findDocument(documents, document.id);
     final current = documents[index];
@@ -841,24 +1211,49 @@ class DocumentStorageService {
     required List<String> sourceImagePaths,
   }) => _serialized(() async {
     final root = await _getDocumentsFolder();
+    await _beforeMetadataMutation(root);
     final documents = await _loadUnlocked(root);
     final index = _findDocument(documents, document.id);
     final current = documents[index];
     final directory = Directory('${root.path}/${current.id}');
-    await directory.create(recursive: true);
-    await _track(root, current.pagePaths);
-    // Never overwrite existing pages. Metadata switches to a new generation.
+    if (sourceImagePaths.isEmpty) {
+      throw ArgumentError('A document must contain at least one page.');
+    }
     final prefix = 'page_v${DateTime.now().microsecondsSinceEpoch}';
-    final paths = await _copyPages(root, directory, sourceImagePaths, prefix);
+    final paths = [
+      for (var i = 0; i < sourceImagePaths.length; i++)
+        '${directory.path}/${prefix}_${i + 1}${_getFileExtension(sourceImagePaths[i])}',
+    ];
     final updated = ScannedDocument(
       id: current.id,
       name: current.name,
       createdAt: current.createdAt,
       pagePaths: paths,
     );
+    final intended = List<ScannedDocument>.of(documents)..[index] = updated;
+    final transaction = await _createTransactionManifest(root, {
+      'writer': 'production.v1',
+      'documentId': current.id,
+      'operation': 'replace',
+      'phase': 'prepared',
+      'revision': 0,
+      'before': await File('${root.path}/$_metadataFileName').readAsString(),
+      'intended': _encode(intended),
+      'plannedPages': paths
+          .map((p) => '${current.id}/${_fileName(p)}')
+          .toList(),
+      'retirementPages': current.pagePaths
+          .map((p) => '${current.id}/${_fileName(p)}')
+          .toList(),
+    });
+    await _advanceTransaction(root, transaction, 'copying');
+    await directory.create(recursive: true);
+    await _copyPages(root, directory, sourceImagePaths, prefix);
     await _verifyPages([updated]);
+    await _advanceTransaction(root, transaction, 'validated');
     documents[index] = updated;
-    await _saveMetadata(root, documents);
+    await _advanceTransaction(root, transaction, 'metadata-prepared');
+    await _commitTransactionMetadata(root, transaction, documents);
     await _bestEffortCleanup(root);
     return updated;
   });
@@ -867,13 +1262,27 @@ class DocumentStorageService {
     ScannedDocument document,
   ) => _serialized(() async {
     final root = await _getDocumentsFolder();
+    await _beforeMetadataMutation(root);
     final documents = await _loadUnlocked(root);
     final index = _findDocument(documents, document.id);
-    final current = documents.removeAt(index);
-    // Tracking is durable before commit. A failed commit leaves pages protected
-    // by the primary; a successful commit leaves a retryable cleanup request.
-    await _track(root, current.pagePaths);
-    await _saveMetadata(root, documents);
+    final current = documents[index];
+    final before = await File('${root.path}/$_metadataFileName').readAsString();
+    documents.removeAt(index);
+    final transaction = await _createTransactionManifest(root, {
+      'writer': 'production.v1',
+      'documentId': current.id,
+      'operation': 'delete',
+      'phase': 'prepared',
+      'revision': 0,
+      'before': before,
+      'intended': _encode(documents),
+      'plannedPages': <String>[],
+      'retirementPages': current.pagePaths.map((p) => '${current.id}/${_fileName(p)}').toList(),
+    });
+    await _advanceTransaction(root, transaction, 'copying');
+    await _advanceTransaction(root, transaction, 'validated');
+    await _advanceTransaction(root, transaction, 'metadata-prepared');
+    await _commitTransactionMetadata(root, transaction, documents);
     await _bestEffortCleanup(root);
   });
 
@@ -933,6 +1342,7 @@ class DocumentStorageService {
       throw StateError('Explicit recovery confirmation required.');
     }
     final root = await _getDocumentsFolder();
+    await _beforeMetadataMutation(root);
     final primary = File('${root.path}/$_metadataFileName');
     final backup = await File('${root.path}/$_metadataBackupFileName')
         .readAsString();
@@ -1027,12 +1437,17 @@ class DocumentStorageService {
         }
         if (!name.startsWith(_legacyEvidencePrefix) ||
             !RegExp(r'^legacy-journal-evidence\.v1\.[0-9a-f]{32}\.json$')
-            .hasMatch(name)) {
+                .hasMatch(name)) {
           throw const FormatException('Unknown legacy evidence name.');
         }
         final record = jsonDecode(utf8.decode(bytes));
-        if (record is! Map || record.length != 3 || record['version'] != 1 ||
-            !const ['cleanup.json', 'cleanup.json.tmp'].contains(record['source']) ||
+        if (record is! Map ||
+            record.length != 3 ||
+            record['version'] != 1 ||
+            !const [
+              'cleanup.json',
+              'cleanup.json.tmp',
+            ].contains(record['source']) ||
             record['bytes'] is! String) {
           throw const FormatException('Invalid legacy evidence record.');
         }
@@ -1055,51 +1470,6 @@ class DocumentStorageService {
         if (_testRoot == null) throw StateError('Test root required.');
         return _inspectLegacyJournals(_testRoot!);
       });
-
-  static Future<Set<String>> _pending(Directory root) async {
-    final file = File('${root.path}/$_cleanupName');
-    if (!await file.exists()) return <String>{};
-    final value = jsonDecode(await file.readAsString());
-    if (value is! List || value.any((p) => p is! String)) {
-      throw const FormatException('Invalid cleanup journal.');
-    }
-    final paths = value.cast<String>().toSet();
-    for (final path in paths) {
-      final parts = path.split('/');
-      if (parts.length != 2 || !parts.every(_safeComponent)) {
-        throw const FormatException('Unsafe cleanup path.');
-      }
-    }
-    return paths;
-  }
-
-  static Future<void> _writePending(Directory root, Set<String> paths) async {
-    final file = File('${root.path}/$_cleanupName');
-    final temp = File('${file.path}.tmp');
-    final contents = jsonEncode(paths.toList()..sort());
-    await _preserveInterruptedTemp(temp, root);
-    await temp.writeAsString(contents, flush: true);
-    if (await temp.readAsString() != contents) {
-      throw StateError('Cleanup journal verification failed.');
-    }
-    await _checkpoint('cleanupJournalCommit');
-    await temp.rename(file.path);
-  }
-
-  static Future<void> _track(Directory root, Iterable<String> paths) async {
-    final pending = await _pending(root);
-    for (final path in paths) {
-      final relative = path.substring(root.path.length + 1);
-      final parts = relative.split('/');
-      if (!path.startsWith('${root.path}/') ||
-          parts.length != 2 ||
-          !parts.every(_safeComponent)) {
-        throw StateError('Page outside storage root.');
-      }
-      pending.add(relative);
-    }
-    await _writePending(root, pending);
-  }
 
   /// Deletes only journal-owned regular files. Unknown files and directories
   /// are preserved. Invalid reference metadata disables all collection.
@@ -1125,30 +1495,64 @@ class DocumentStorageService {
       );
     }
     final protected = await _protectedPages(root);
-    final pending = await _pending(root);
-    for (final relative in pending.toList()) {
-      final path = '${root.path}/$relative';
-      if (protected.contains(path)) continue;
-      // Never traverse a symlinked directory or delete a symlink/unknown entity.
-      final parent = '${root.path}/${relative.split('/').first}';
-      if (await FileSystemEntity.type(parent, followLinks: false) ==
-          FileSystemEntityType.link) {
-        continue;
-      }
-      final type = await FileSystemEntity.type(path, followLinks: false);
-      if (type == FileSystemEntityType.notFound) {
-        pending.remove(relative);
-      } else if (type == FileSystemEntityType.file) {
+    final legacy = await _inspectLegacyJournals(root);
+    if (legacy.deferCollection) {
+      throw const FormatException('Cleanup deferred: uncertain legacy journal evidence.');
+    }
+    protected.addAll(legacy.protectedPaths.map((p) => '${root.path}/$p'));
+    // Read and validate every authority before deleting any page. The v1
+    // candidate store is never deletion authority.
+    final authorities = await _checkRetirementAuthorities(root);
+    final canonicalRoot = await root.resolveSymbolicLinks();
+    for (final entry in authorities.entries) {
+      final manifest = entry.value['manifest'] as Map<String, dynamic>;
+      var complete = true;
+      for (final relative in (manifest['retirementPages'] as List).cast<String>()) {
+        final parts = relative.split('/');
+        final parent = Directory('${root.path}/${parts.first}');
+        final path = '${root.path}/$relative';
+        if (protected.contains(path)) {
+          complete = false;
+          continue;
+        }
+        final parentType = await FileSystemEntity.type(parent.path, followLinks: false);
+        if (parentType == FileSystemEntityType.notFound) continue;
+        if (parentType != FileSystemEntityType.directory ||
+            await parent.resolveSymbolicLinks() != '$canonicalRoot/${parts.first}') {
+          complete = false;
+          continue;
+        }
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        if (type == FileSystemEntityType.notFound) continue;
+        if (type != FileSystemEntityType.file) {
+          complete = false;
+          continue;
+        }
         try {
           await _checkpoint('cleanupDelete');
           await File(path).delete();
-          pending.remove(relative);
+          if (await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.notFound) {
+            complete = false;
+          }
         } on FileSystemException {
-          // Keep this entry for a later retry, including after process restart.
+          complete = false;
+        }
+      }
+      if (complete) {
+        // If publication or manifest retirement was interrupted, retain the
+        // authority so reconciliation cannot mistake absence for completion.
+        final id = manifest['id'] as String;
+        final tx = '${root.path}/$_transactionPrefix$id.json';
+        if (await FileSystemEntity.type(tx, followLinks: false) == FileSystemEntityType.notFound &&
+            await FileSystemEntity.type('$tx.tmp', followLinks: false) == FileSystemEntityType.notFound) {
+          try {
+            await File(entry.key).delete();
+          } on FileSystemException {
+            // Retrying a completed authority is safe.
+          }
         }
       }
     }
-    await _writePending(root, pending);
   }
 
   /// Read-only diagnostics for the next UI stage. An invalid snapshot cannot
@@ -1162,7 +1566,8 @@ class DocumentStorageService {
     }
     try {
       await _protectedPages(root);
-      await _pending(root);
+      final legacy = await _inspectLegacyJournals(root);
+      if (legacy.deferCollection) return legacy.reasons.join(' ');
       return null;
     } on FormatException catch (error) {
       return error.toString();
@@ -1175,15 +1580,24 @@ class DocumentStorageService {
   // validation deliberately does not require the referenced pages to be healthy.
   static Future<Set<String>> _protectedPages(Directory root) async {
     final protected = <String>{};
+    if (await FileSystemEntity.type('${root.path}/$_metadataFileName', followLinks: false) != FileSystemEntityType.file) {
+      throw const FormatException('Cleanup deferred: primary is not a regular file.');
+    }
     protected.addAll((await _loadUnlocked(root)).expand((d) => d.pagePaths));
     protected.addAll(await _transactionProtectedPages(root));
     await for (final entity in root.list(followLinks: false)) {
       final name = _fileName(entity.path);
+      if (name.startsWith('documents.recovery.') && !RegExp(r'^documents\.recovery\.[0-9]+\.json$').hasMatch(name)) {
+        throw FormatException('Cleanup deferred: unknown recovery evidence in $name.');
+      }
       if (name == _metadataBackupFileName ||
           name == _metadataTempFileName ||
           name == '$_metadataBackupFileName.tmp' ||
           RegExp(r'^documents\.recovery\.[0-9]+\.json$').hasMatch(name)) {
         try {
+          if (await FileSystemEntity.type(entity.path, followLinks: false) != FileSystemEntityType.file) {
+            throw const FormatException('Recovery evidence is not a regular file.');
+          }
           final docs = _decode(await File(entity.path).readAsString(), root);
           protected.addAll(docs.expand((d) => d.pagePaths));
         } on FormatException {
