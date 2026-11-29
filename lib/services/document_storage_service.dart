@@ -390,7 +390,137 @@ class DocumentStorageService {
     }
   }
 
+  // Finish only publications whose production intent and primary state are
+  // still unambiguous. Invalid or conflicting evidence is left untouched.
+  static Future<void> _recoverInterruptedPublications(Directory root) async {
+    final primary = File('${root.path}/$_metadataFileName');
+    if (await FileSystemEntity.type(primary.path, followLinks: false) !=
+        FileSystemEntityType.file || await primary.length() > _maxManifestBytes ~/ 2) {
+      return;
+    }
+    final primaryBytes = await primary.readAsBytes();
+    _decode(utf8.decode(primaryBytes), root);
+    var transactions = await _discoverTransactions(root);
+    for (final entry in transactions.entries) {
+      final temp = File('${root.path}/$_transactionPrefix${entry.key}.json.tmp');
+      if (await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.file) continue;
+      final next = await _readTransactionManifest(root, entry.key, temporary: true);
+      if (next['writer'] != 'production.v1' || next['before'] == next['intended']) continue;
+      final phase = _transactionPhases.indexOf(next['phase'] as String);
+      final beforeMatches = listEquals(primaryBytes, utf8.encode(next['before'] as String));
+      final intendedMatches = listEquals(primaryBytes, utf8.encode(next['intended'] as String));
+      if ((!beforeMatches && !intendedMatches) ||
+          (intendedMatches && phase < 3) || (beforeMatches && phase == 4)) {
+        continue;
+      }
+      final target = File('${root.path}/$_transactionPrefix${entry.key}.json');
+      final type = await FileSystemEntity.type(target.path, followLinks: false);
+      if (type == FileSystemEntityType.file) {
+        final previous = await _readTransactionManifest(root, entry.key);
+        if (!_compatibleRevisions(previous, next) ||
+            (next['revision'] as int) != (previous['revision'] as int) + 1 ||
+            phase != _transactionPhases.indexOf(previous['phase'] as String) + 1) {
+          continue;
+        }
+      } else if (type != FileSystemEntityType.notFound || phase != 0 || !beforeMatches) {
+        continue;
+      }
+      final bytes = await temp.readAsBytes();
+      final output = await temp.open(mode: FileMode.append);
+      try { await output.flush(); } finally { await output.close(); }
+      if (!listEquals(bytes, await temp.readAsBytes())) throw const FormatException('Transaction recovery readback failed.');
+      await _checkpoint('transactionRecoveryRename');
+      await temp.rename(target.path);
+      if (!listEquals(bytes, await target.readAsBytes())) throw const FormatException('Transaction recovery publication failed.');
+    }
+    transactions = await _discoverTransactions(root);
+
+    // A candidate temp can be completed only when it is an additive update and
+    // every added path is supported by a currently confirmed production intent.
+    final candidate = File('${root.path}/$_retirementName');
+    final candidateTemp = File('${candidate.path}.tmp');
+    if (await FileSystemEntity.type(candidateTemp.path, followLinks: false) == FileSystemEntityType.file &&
+        await candidateTemp.length() <= _maxRetirementBytes) {
+      final bytes = await candidateTemp.readAsBytes();
+      final pending = _decodeRetirementCandidates(bytes);
+      final type = await FileSystemEntity.type(candidate.path, followLinks: false);
+      Set<String>? current;
+      if (type == FileSystemEntityType.notFound) {
+        current = <String>{};
+      } else if (type == FileSystemEntityType.file && await candidate.length() <= _maxRetirementBytes) {
+        current = _decodeRetirementCandidates(await candidate.readAsBytes());
+      }
+      final matching = transactions.entries.where((entry) => entry.value.any((record) =>
+          listEquals(primaryBytes, utf8.encode(record['intended'] as String)))).toList();
+      final supported = <String>{};
+      if (matching.length == 1 && matching.single.value.length == 1) {
+        final record = matching.single.value.single;
+        final published = File('${root.path}/$_transactionPrefix${matching.single.key}.json');
+        if (record['writer'] == 'production.v1' &&
+            await FileSystemEntity.type(published.path, followLinks: false) == FileSystemEntityType.file &&
+            await FileSystemEntity.type('${published.path}.tmp', followLinks: false) == FileSystemEntityType.notFound) {
+          _validateRetirementAuthority({
+            'version': 1, 'manifest': record, 'verifiedPrimary': utf8.decode(primaryBytes),
+          }, root);
+          supported.addAll((record['retirementPages'] as List).cast<String>());
+        }
+      }
+      if (current != null && supported.isNotEmpty &&
+          setEquals(pending, {...current, ...supported})) {
+        final output = await candidateTemp.open(mode: FileMode.append);
+        try { await output.flush(); } finally { await output.close(); }
+        if (!listEquals(bytes, await candidateTemp.readAsBytes())) throw const FormatException('Candidate recovery readback failed.');
+        await _checkpoint('candidateRecoveryRename');
+        await candidateTemp.rename(candidate.path);
+        if (!listEquals(bytes, await candidate.readAsBytes())) throw const FormatException('Candidate recovery publication failed.');
+      }
+    }
+
+    // Authority publication can finish only against the exact published
+    // production manifest, confirmed primary and registered candidate store.
+    final pattern = RegExp(r'^retirement-authority\.v1\.([0-9a-f]{32})\.json\.tmp$');
+    await for (final entity in root.list(followLinks: false)) {
+      final match = pattern.firstMatch(_fileName(entity.path));
+      if (match == null || await FileSystemEntity.type(entity.path, followLinks: false) != FileSystemEntityType.file ||
+          await File(entity.path).length() > _maxManifestBytes) {
+        continue;
+      }
+      final bytes = await File(entity.path).readAsBytes();
+      final value = jsonDecode(utf8.decode(bytes));
+      if (value is! Map<String, dynamic>) continue;
+      _validateRetirementAuthority(value, root);
+      final record = value['manifest'] as Map<String, dynamic>;
+      final id = match.group(1)!;
+      if (record['id'] != id || !listEquals(primaryBytes, utf8.encode(value['verifiedPrimary'] as String))) continue;
+      final manifestFile = File('${root.path}/$_transactionPrefix$id.json');
+      if (await FileSystemEntity.type(manifestFile.path, followLinks: false) != FileSystemEntityType.file ||
+          await FileSystemEntity.type('${manifestFile.path}.tmp', followLinks: false) != FileSystemEntityType.notFound) {
+        continue;
+      }
+      final manifest = await _readTransactionManifest(root, id);
+      if (jsonEncode(manifest) != jsonEncode(record)) continue;
+      final candidates = await _readRetirementCandidates(root);
+      if (!candidates.containsAll((record['retirementPages'] as List).cast<String>())) continue;
+      final target = File('${root.path}/$_authorityPrefix$id.json');
+      if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound) continue;
+      final temp = File(entity.path);
+      final output = await temp.open(mode: FileMode.append);
+      try { await output.flush(); } finally { await output.close(); }
+      if (!listEquals(bytes, await temp.readAsBytes())) throw const FormatException('Authority recovery readback failed.');
+      await _checkpoint('authorityRecoveryRename');
+      await temp.rename(target.path);
+      if (!listEquals(bytes, await target.readAsBytes())) throw const FormatException('Authority recovery publication failed.');
+    }
+  }
+
   static Future<void> _beforeMetadataMutation(Directory root) async {
+    try {
+      await _recoverInterruptedPublications(root);
+    } on FormatException {
+      // Existing diagnostics and reconciliation preserve ambiguous evidence.
+    } on FileSystemException {
+      // Leave interrupted evidence for the next retry.
+    }
     await _reconcileTransactions(root);
     // Do not obscure proof of a commit that could not yet be reconciled.
     final transactions = await _discoverTransactions(root);
@@ -1087,6 +1217,52 @@ class DocumentStorageService {
         : '.png';
   }
 
+  // Compare independent reads in fixed-size blocks after the staged file has
+  // been flushed and closed. The source stat is checked across both copying
+  // and verification so an ordinary source change cannot be silently accepted.
+  static bool _sameSourceStat(FileStat before, FileStat after) =>
+      before.type == FileSystemEntityType.file &&
+      after.type == FileSystemEntityType.file &&
+      before.size == after.size &&
+      before.modified == after.modified &&
+      before.changed == after.changed;
+
+  static Future<void> _verifyStagedCopy(
+    File source,
+    File destination,
+    FileStat before,
+  ) async {
+    if (!_sameSourceStat(before, await source.stat())) {
+      throw const FormatException('Source page changed during staging.');
+    }
+    await _checkpoint('pageVerification');
+    final original = await source.open(mode: FileMode.read);
+    RandomAccessFile? staged;
+    try {
+      staged = await destination.open(mode: FileMode.read);
+      var total = 0;
+      while (true) {
+        await _checkpoint('pageVerificationChunk');
+        final left = await original.read(64 * 1024);
+        final right = await staged.read(64 * 1024);
+        if (!listEquals(left, right)) {
+          throw const FormatException('Page copy verification failed.');
+        }
+        total += left.length;
+        if (left.isEmpty) break;
+      }
+      if (total != before.size || !_sameSourceStat(before, await source.stat())) {
+        throw const FormatException('Source page changed during staging.');
+      }
+    } finally {
+      try {
+        await original.close();
+      } finally {
+        await staged?.close();
+      }
+    }
+  }
+
   static Future<List<String>> _copyPages(
     Directory root,
     Directory directory,
@@ -1097,9 +1273,11 @@ class DocumentStorageService {
       throw ArgumentError('A document must contain at least one page.');
     }
     final paths = <String>[];
+    final sourceStats = <FileStat>[];
     for (var i = 0; i < sources.length; i++) {
       final source = File(sources[i]);
-      if (!await source.exists() || await source.length() == 0) {
+      final sourceStat = await source.stat();
+      if (sourceStat.type != FileSystemEntityType.file || sourceStat.size == 0) {
         throw const FormatException('Source page is missing or empty.');
       }
       final destination = File(
@@ -1114,15 +1292,18 @@ class DocumentStorageService {
       try {
         await for (final chunk in source.openRead()) {
           await sink.writeFrom(chunk);
+          await _checkpoint('pageCopyChunk');
         }
         await sink.flush();
       } finally {
         await sink.close();
       }
-      if (await destination.length() != await source.length()) {
-        throw const FormatException('Page copy verification failed.');
-      }
+      await _checkpoint('pageCopyFlushed');
+      sourceStats.add(sourceStat);
       paths.add(destination.path);
+    }
+    for (var i = 0; i < sources.length; i++) {
+      await _verifyStagedCopy(File(sources[i]), File(paths[i]), sourceStats[i]);
     }
     return paths;
   }
@@ -1495,6 +1676,9 @@ class DocumentStorageService {
       );
     }
     final protected = await _protectedPages(root);
+    // A torn candidate update can contain unresolved ownership evidence.
+    // Never collect while either candidate generation is unreadable.
+    await _readRetirementCandidates(root);
     final legacy = await _inspectLegacyJournals(root);
     if (legacy.deferCollection) {
       throw const FormatException('Cleanup deferred: uncertain legacy journal evidence.');
