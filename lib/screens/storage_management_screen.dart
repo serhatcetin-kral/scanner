@@ -6,7 +6,9 @@ import '../l10n/app_localizations.dart';
 import '../services/document_storage_service.dart';
 import '../services/storage_inventory_service.dart';
 import '../services/scanner_session_discovery.dart';
+import '../services/scanner_session_service.dart';
 import 'scan_review_screen.dart';
+import 'scanner_session_route.dart';
 import '../utils/storage_size_formatter.dart';
 
 class StorageManagementScreen extends StatefulWidget {
@@ -214,22 +216,33 @@ class _StorageCategoryDetails extends StatelessWidget {
   Future<void> _openOriginal(BuildContext context, ScannerDiscoveredPage page, {required bool review}) async {
     final l = AppLocalizations.of(context)!;
     try {
-      final session = await page.session!.revalidate();
-      if (!session.originalPaths.contains(page.path)) throw const FormatException();
-      if (!context.mounted) return;
-      if (review) {
-        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ScanReviewScreen(
-          imagePaths: [page.path], scannerSession: session,
-        )));
-      } else {
-        await Navigator.push(context, MaterialPageRoute<void>(builder: (context) => Scaffold(
-          appBar: AppBar(title: Text(l.scannerPreview)),
-          body: Column(children: [
-            Padding(padding: const EdgeInsets.all(16), child: Text(l.scannerOriginalWarning)),
-            Expanded(child: InteractiveViewer(child: Center(child: Image.file(File(page.path),
-              errorBuilder: (_, _, _) => Text(l.scannerPreviewError))))),
-          ]),
-        )));
+      final acquired = await ScannerSessionLeaseRegistry.revalidateAndAcquire(page.session!);
+      final session = acquired.$1;
+      final owner = ScannerSessionLeaseOwner()..add(acquired.$2);
+      var routeStarted = false;
+      try {
+        if (!session.originalPaths.contains(page.path)) throw const FormatException();
+        if (!context.mounted) return;
+        final WidgetBuilder builder;
+        if (review) {
+          builder = (_) => ScanReviewScreen(
+            imagePaths: [page.path], scannerSession: session.isPartialRecovery ? null : session, leaseOwner: owner,
+          );
+        } else {
+          builder = (context) => Scaffold(
+            appBar: AppBar(title: Text(l.scannerPreview)),
+            body: Column(children: [
+              Padding(padding: const EdgeInsets.all(16), child: Text(l.scannerOriginalWarning)),
+              Expanded(child: InteractiveViewer(child: Center(child: Image.file(File(page.path),
+                errorBuilder: (_, _, _) => Text(l.scannerPreviewError))))),
+            ]),
+          );
+        }
+        routeStarted = true;
+        await owner.guardNavigation(() => Navigator.push<void>(context,
+          ScannerSessionRoute<void>(builder: builder, leaseOwner: owner)));
+      } finally {
+        if (!routeStarted) owner.dispose();
       }
     } catch (_) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.scannerSessionChanged)));

@@ -1,6 +1,7 @@
 
 import Flutter
 import UIKit
+import Darwin
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -24,6 +25,23 @@ import UIKit
     GeneratedPluginRegistrant.register(
       with: engineBridge.pluginRegistry
     )
+
+    let identityChannel = FlutterMethodChannel(
+      name: "document_scanner/file_identity",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    identityChannel.setMethodCallHandler { call, result in
+      guard call.method == "identity", let path = call.arguments as? String, !path.isEmpty else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      var info = stat()
+      guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+        result(FlutterError(code: "INVALID_FILE", message: "File identity unavailable", details: nil))
+        return
+      }
+      result(["device": Int64(info.st_dev), "inode": String(info.st_ino), "links": Int64(info.st_nlink)])
+    }
 
     let channel = FlutterMethodChannel(
       name: "document_scanner/native_crop",

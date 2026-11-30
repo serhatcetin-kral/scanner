@@ -14,6 +14,7 @@ import 'models/scanned_document.dart';
 import 'screens/document_detail_screen.dart';
 import 'screens/language_selection_screen.dart';
 import 'screens/scan_review_screen.dart';
+import 'screens/scanner_session_route.dart';
 import 'screens/settings_screen.dart';
 import 'services/scanner_session_service.dart';
 import 'services/document_storage_service.dart';
@@ -679,7 +680,10 @@ class _ScannerHomeScreenState
 
 
   Future<void> _scanDocument() async {
+    ScannerOperationGuard? scannerGuard;
     try {
+      if (Platform.isIOS) scannerGuard = await ScannerOperationGuard.acquire();
+      if (!mounted) return;
       final result = await FlutterDocScanner()
           .getScannedDocumentAsImages();
 
@@ -708,49 +712,65 @@ class _ScannerHomeScreenState
         return;
       }
 
-      // Verify scanned images.
-      for (final path in imagePaths) {
-        final file = File(path);
+      final acquired = await ScannerSessionLeaseRegistry.readAndAcquire(imagePaths);
+      final scannerSession = acquired?.$1;
+      final leaseOwner = ScannerSessionLeaseOwner()..add(acquired?.$2);
+      if (acquired == null) {
+        leaseOwner.addGuard(scannerGuard);
+      } else {
+        await scannerGuard?.release();
+      }
+      scannerGuard = null;
+      var routeStarted = false;
+      try {
+        // Verify scanned images.
+        for (final path in imagePaths) {
+          final file = File(path);
 
-        if (!await file.exists()) {
-          throw Exception('Scanned image not found: $path');
+          if (!await file.exists()) {
+            throw Exception('Scanned image not found: $path');
+          }
+
+          final bytes = await file.readAsBytes();
+          final decoded = img.decodeImage(bytes);
+
+          debugPrint('SCANNED IMAGE: $path');
+          debugPrint('IMAGE SIZE: ${bytes.length} bytes');
+
+          if (decoded != null) {
+            debugPrint(
+              'IMAGE DIMENSIONS: '
+                  '${decoded.width} x ${decoded.height}',
+            );
+          }
         }
 
-        final bytes = await file.readAsBytes();
-        final decoded = img.decodeImage(bytes);
-
-        debugPrint('SCANNED IMAGE: $path');
-        debugPrint('IMAGE SIZE: ${bytes.length} bytes');
-
-        if (decoded != null) {
-          debugPrint(
-            'IMAGE DIMENSIONS: '
-                '${decoded.width} x ${decoded.height}',
-          );
+        if (!mounted) {
+          return;
         }
-      }
 
-      if (!mounted) {
-        return;
-      }
+        // Open review screen.
+        Widget builder(BuildContext context) => ScanReviewScreen(
+              imagePaths: imagePaths,
+              scannerSession: scannerSession,
+              leaseOwner: Platform.isIOS ? leaseOwner : null,
+            );
+        final bool? saved;
+        if (!Platform.isIOS) {
+          saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: builder));
+        } else {
+          routeStarted = true;
+          saved = await leaseOwner.guardNavigation(() => Navigator.push<bool>(
+            context, ScannerSessionRoute<bool>(builder: builder, leaseOwner: leaseOwner),
+          ));
+        }
 
-      final scannerSession = await ScannerSessionService.tryRead(imagePaths);
-      if (!mounted) return;
-
-      // Open review screen.
-      final saved = await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ScanReviewScreen(
-            imagePaths: imagePaths,
-            scannerSession: scannerSession,
-          ),
-        ),
-      );
-
-      // Refresh documents after saving.
-      if (saved == true) {
-        await _loadDocuments();
+        // Refresh documents after saving.
+        if (saved == true) {
+          await _loadDocuments();
+        }
+      } finally {
+        if (!routeStarted) leaseOwner.dispose();
       }
     } catch (e, stackTrace) {
       debugPrint('Scanner error: $e');
@@ -765,6 +785,8 @@ class _ScannerHomeScreenState
           content: Text('Scanner error: $e'),
         ),
       );
+    } finally {
+      await scannerGuard?.release();
     }
   }
 

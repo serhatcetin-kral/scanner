@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:crypto/crypto.dart';
 
@@ -414,6 +415,14 @@ class _ReclamationCounts {
   bool incomplete = false;
 }
 
+/// A point-in-time diagnostic, never deletion authority.
+class ScannerCleanupEligibility {
+  const ScannerCleanupEligibility._(this.eligible, this.reason, this.destinations);
+  final bool eligible;
+  final String reason;
+  final Map<String, String> destinations;
+}
+
 class DocumentStorageService {
   static bool _reclamationRunning = false;
   static Directory? _testRoot;
@@ -456,6 +465,11 @@ class DocumentStorageService {
     _tail = result.then<void>((_) {}, onError: (Object e, StackTrace s) {});
     return result;
   }
+
+  /// Coordinates session lease changes with storage operations. The callback
+  /// must not invoke another serialized storage operation.
+  static Future<T> serializeScannerLease<T>(Future<T> Function() action) =>
+      _serialized(action);
 
   static Future<Directory> _getDocumentsFolder() async {
     if (_testRoot != null) return _testRoot!;
@@ -1729,6 +1743,302 @@ class DocumentStorageService {
     return paths;
   }
 
+  /// Read-only, queue-coordinated point-in-time diagnostic. Never deletes files
+  /// and never substitutes for validation at the time of any future deletion.
+  static Future<ScannerCleanupEligibility> inspectScannerCleanupEligibility(ScannerSession session) =>
+      _serialized(() async {
+    try {
+      if (!Platform.isIOS && _testRoot == null) throw const FormatException('iOS only.');
+      if (session.isPartialRecovery || ScannerOperationGuard.active ||
+          ScannerSessionLeaseRegistry.protectedIdentities.contains(session.identity)) {
+        throw const FormatException('Scanner session is active or incomplete.');
+      }
+      final root = await _getDocumentsFolder();
+      final canonicalRoot = await root.resolveSymbolicLinks();
+      if (await FileSystemEntity.type(root.path, followLinks: false) != FileSystemEntityType.directory) {
+        throw const FormatException('Invalid storage root.');
+      }
+      final verified = await session.revalidate();
+      if (verified.identity != session.identity || !listEquals(verified.originalPaths, session.originalPaths)) {
+        throw const FormatException('Session changed.');
+      }
+      final primary = File('${root.path}/$_metadataFileName');
+      if (await FileSystemEntity.type(primary.path, followLinks: false) != FileSystemEntityType.file ||
+          await primary.length() > _maxManifestBytes ~/ 2) { throw const FormatException('Invalid primary.'); }
+      final primaryIdentity = await _scannerFileIdentity(primary.path);
+      final primaryBytes = await primary.readAsBytes();
+      final documents = _decode(utf8.decode(primaryBytes), root);
+      if ((await _unhealthy(documents)).isNotEmpty) throw const FormatException('Unhealthy primary pages.');
+      final active = documents.expand((d) => d.pagePaths).toSet();
+      final protected = await _protectedPages(root);
+      await _readRetirementCandidates(root);
+      await _checkRetirementAuthorities(root);
+      final legacy = await _inspectLegacyJournals(root);
+      if (legacy.deferCollection || legacy.reasons.isNotEmpty) throw const FormatException('Unresolved legacy evidence.');
+      // Interrupted transactions or metadata updates cannot establish a healthy
+      // ownership snapshot, even when their syntax happens to be valid.
+      await for (final entity in root.list(followLinks: false)) {
+        final name = _fileName(entity.path);
+        if (name.startsWith('transaction.') || name == 'documents.json.tmp' || name == 'documents.json.bak.tmp') {
+          throw const FormatException('Interrupted storage evidence.');
+        }
+        if (name == _metadataBackupFileName || RegExp(r'^documents\.recovery\.[0-9]+\.json$').hasMatch(name)) {
+          final recovery = _decode(await File(entity.path).readAsString(), root);
+          if ((await _unhealthy(recovery)).isNotEmpty) throw const FormatException('Unhealthy recovery pages.');
+        }
+      }
+      final primaryHash = sha256.convert(primaryBytes).toString();
+      final candidates = <Map<String, String>>[];
+      final receiptSnapshots = <String, String>{};
+      await for (final entity in root.list(followLinks: false)) {
+        final name = _fileName(entity.path);
+        if (!name.startsWith('scanner-receipt.')) continue;
+        final match = RegExp(r'^scanner-receipt\.v1\.([0-9a-f]{32})\.json$').firstMatch(name);
+        if (match == null || await FileSystemEntity.type(entity.path, followLinks: false) != FileSystemEntityType.file ||
+            await File(entity.path).length() > _maxManifestBytes) { throw const FormatException('Invalid receipt evidence.'); }
+        final receiptIdentity = await _scannerFileIdentity(entity.path);
+        final receiptContents = await File(entity.path).readAsString();
+        receiptSnapshots[entity.path] = receiptContents;
+        if (receiptIdentity != await _scannerFileIdentity(entity.path)) throw const FormatException('Receipt changed.');
+        final data = jsonDecode(receiptContents);
+        if (jsonEncode(data) != receiptContents) throw const FormatException('Noncanonical receipt.');
+        if (data is! Map || data.length != 4 || data['version'] is! int || data['version'] != 1 ||
+            data['transactionId'] != match.group(1) || data['primarySha256'] is! String ||
+            !RegExp(r'^[0-9a-f]{64}$').hasMatch(data['primarySha256']) || data['entries'] is! List) {
+          throw const FormatException('Malformed receipt.');
+        }
+        final entries = data['entries'] as List;
+        if (entries.isEmpty || entries.any((entry) => entry is! Map || entry.length != 5 ||
+            entry['sessionId'] is! String || entry['source'] is! String || entry['destination'] is! String ||
+            entry['bytes'] is! int || entry['bytes'] < 0 || entry['sha256'] is! String ||
+            !RegExp(r'^[0-9a-f]{64}$').hasMatch(entry['sha256']))) {
+          throw const FormatException('Malformed receipt entries.');
+        }
+        final relevant = entries.where((e) => e is Map && e['sessionId'] == session.id).toList();
+        if (relevant.isEmpty) continue;
+        if (data['primarySha256'] != primaryHash || relevant.length != entries.length ||
+            relevant.length != session.originalPaths.length) { throw const FormatException('Stale or incomplete receipt.'); }
+        final mapping = <String, String>{};
+        final destinations = <String>{};
+        for (final entry in relevant) {
+          if (entry is! Map || entry.length != 5 || entry['source'] is! String || entry['destination'] is! String ||
+              entry['bytes'] is! int || entry['bytes'] < 0 || entry['sha256'] is! String ||
+              !RegExp(r'^[0-9a-f]{64}$').hasMatch(entry['sha256'])) { throw const FormatException('Malformed receipt entry.'); }
+          final source = '${session.identity}/${entry['source']}';
+          // Compare names against the verified originals; do not trust receipt paths.
+          final matches = session.originalPaths.where((x) => _fileName(x) == entry['source']).toList();
+          final parts = (entry['destination'] as String).split('/');
+          if (matches.length != 1 || parts.length != 2 || !parts.every(_safeComponent)) throw const FormatException('Unsafe receipt path.');
+          final destination = '${root.path}/${parts[0]}/${parts[1]}';
+          if (!destinations.add(destination) || mapping.containsKey(matches.single) ||
+              !active.contains(destination) || !protected.contains(destination) ||
+              await FileSystemEntity.type('${root.path}/${parts[0]}', followLinks: false) != FileSystemEntityType.directory ||
+              await Directory('${root.path}/${parts[0]}').resolveSymbolicLinks() != '$canonicalRoot/${parts[0]}') {
+            throw const FormatException('Unsafe or unprotected destination.');
+          }
+          final original = File(source), target = File(destination);
+          final sourceIdentity = await _scannerFileIdentity(original.path);
+          final targetIdentity = await _scannerFileIdentity(target.path);
+          if (sourceIdentity == targetIdentity || await original.length() != entry['bytes'] || await target.length() != entry['bytes'] ||
+              await _scannerEvidenceHash(original) != entry['sha256'] || await _scannerEvidenceHash(target) != entry['sha256'] ||
+              sourceIdentity != await _scannerFileIdentity(original.path) || targetIdentity != await _scannerFileIdentity(target.path)) {
+            throw const FormatException('Scanner bytes or file identity changed.');
+          }
+          mapping[matches.single] = destination;
+        }
+        if (mapping.length != session.originalPaths.length) throw const FormatException('Incomplete receipt.');
+        candidates.add(mapping);
+      }
+      if (candidates.length != 1 || !listEquals(primaryBytes, await primary.readAsBytes())) {
+        throw const FormatException('Missing, conflicting or changed receipt.');
+      }
+      final intent = _scannerCleanupIntentFile(root, session);
+      if (await FileSystemEntity.type('${intent.path}.tmp', followLinks: false) != FileSystemEntityType.notFound) {
+        throw const FormatException('Interrupted cleanup intent.');
+      }
+      final intentType = await FileSystemEntity.type(intent.path, followLinks: false);
+      if (intentType != FileSystemEntityType.notFound) {
+        if (intentType != FileSystemEntityType.file || await intent.length() > _maxManifestBytes) {
+          throw const FormatException('Invalid cleanup intent.');
+        }
+        final evidence = await _scannerCleanupEvidence(root, session, candidates.single);
+        if (!listEquals(await intent.readAsBytes(), utf8.encode(jsonEncode(evidence)))) {
+          throw const FormatException('Conflicting cleanup intent.');
+        }
+      }
+      for (final receipt in receiptSnapshots.entries) {
+        if (await File(receipt.key).readAsString() != receipt.value) throw const FormatException('Receipt changed.');
+      }
+      if (primaryIdentity != await _scannerFileIdentity(primary.path) ||
+          !listEquals(primaryBytes, await primary.readAsBytes())) { throw const FormatException('Primary changed.'); }
+      await session.revalidate();
+      return ScannerCleanupEligibility._(true, 'Eligible at inspection time.', Map.unmodifiable(candidates.single));
+    } catch (error) {
+      return ScannerCleanupEligibility._(false, error.toString(), const {});
+    }
+  });
+
+  static const _scannerIdentityChannel = MethodChannel('document_scanner/file_identity');
+  static Future<String> _scannerFileIdentity(String path) async {
+    final value = await _scannerIdentityChannel.invokeMapMethod<String, dynamic>('identity', path);
+    if (value == null || value['device'] is! int || value['inode'] is! String ||
+        !RegExp(r'^[0-9]+$').hasMatch(value['inode']) || value['links'] != 1) {
+      throw const FormatException('File identity or hard-link count unavailable.');
+    }
+    return '${value['device']}:${value['inode']}';
+  }
+
+  /// Publishes evidence only. This does not authorize or perform deletion.
+  /// All original pages must have a distinct, committed destination.
+  static Future<void> publishScannerCleanupIntent({
+    required ScannerSession session,
+    required Map<String, String> destinations,
+  }) => _serialized(() async {
+    if (!Platform.isIOS && _testRoot == null) {
+      throw UnsupportedError('Scanner cleanup intents require iOS.');
+    }
+    if (ScannerOperationGuard.active ||
+        ScannerSessionLeaseRegistry.protectedIdentities.contains(session.identity)) {
+      throw StateError('Scanner session is in use.');
+    }
+    final root = await _getDocumentsFolder();
+    final intent = await _scannerCleanupEvidence(root, session, destinations);
+    final target = _scannerCleanupIntentFile(root, session);
+    final temp = File('${target.path}.tmp');
+    if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound ||
+        await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw const FormatException('Conflicting scanner cleanup intent.');
+    }
+    final bytes = utf8.encode(jsonEncode(intent));
+    await temp.create(exclusive: true);
+    await _checkpoint('scannerIntentCreated');
+    final output = await temp.open(mode: FileMode.write);
+    try {
+      await output.writeFrom(bytes);
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+    await _checkpoint('scannerIntentFlushed');
+    if (!listEquals(bytes, await temp.readAsBytes())) {
+      throw const FormatException('Scanner intent temporary readback failed.');
+    }
+    final rechecked = await _scannerCleanupEvidence(root, session, destinations);
+    if (!listEquals(bytes, utf8.encode(jsonEncode(rechecked)))) {
+      throw const FormatException('Scanner evidence changed.');
+    }
+    await _checkpoint('scannerIntentPublish');
+    if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw const FormatException('Conflicting scanner cleanup intent.');
+    }
+    await temp.rename(target.path);
+    if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.file ||
+        !listEquals(bytes, await target.readAsBytes())) {
+      throw const FormatException('Scanner intent publication readback failed.');
+    }
+  });
+
+  /// Verifies the complete on-disk record against current evidence. A changed
+  /// primary, manifest, source or destination invalidates it conservatively.
+  static Future<void> verifyScannerCleanupIntent({
+    required ScannerSession session,
+    required Map<String, String> destinations,
+  }) => _serialized(() async {
+    if (!Platform.isIOS && _testRoot == null) {
+      throw UnsupportedError('Scanner cleanup intents require iOS.');
+    }
+    if (ScannerOperationGuard.active ||
+        ScannerSessionLeaseRegistry.protectedIdentities.contains(session.identity)) {
+      throw StateError('Scanner session is in use.');
+    }
+    final root = await _getDocumentsFolder();
+    final target = _scannerCleanupIntentFile(root, session);
+    final temp = File('${target.path}.tmp');
+    if (await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.notFound ||
+        await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.file ||
+        await target.length() > 1024 * 1024) {
+      throw const FormatException('Missing or conflicting scanner intent.');
+    }
+    final bytes = await target.readAsBytes();
+    final expected = await _scannerCleanupEvidence(root, session, destinations);
+    // Canonical bytes enforce the exact version, fields, entries and ordering,
+    // including rejection of duplicate JSON keys and substituted records.
+    if (!listEquals(bytes, utf8.encode(jsonEncode(expected)))) {
+      throw const FormatException('Invalid or substituted scanner intent.');
+    }
+  });
+
+  static File _scannerCleanupIntentFile(Directory root, ScannerSession session) {
+    final identityHash = sha256.convert(utf8.encode(session.identity));
+    return File('${root.path}/scanner-cleanup-intent.v1.$identityHash.json');
+  }
+
+  static Future<Map<String, Object>> _scannerCleanupEvidence(
+      Directory root, ScannerSession session, Map<String, String> destinations) async {
+    if (session.isPartialRecovery) throw const FormatException('Partial recovery is not cleanup evidence.');
+    final verified = await session.revalidate();
+    if (verified.identity != session.identity || verified.id != session.id ||
+        !listEquals(verified.originalPaths, session.originalPaths) ||
+        destinations.length != session.originalPaths.length ||
+        !destinations.keys.toSet().containsAll(session.originalPaths) ||
+        destinations.values.toSet().length != destinations.length) {
+      throw const FormatException('Incomplete scanner cleanup evidence.');
+    }
+    final primary = File('${root.path}/$_metadataFileName');
+    if (await FileSystemEntity.type(primary.path, followLinks: false) != FileSystemEntityType.file ||
+        await primary.length() > _maxManifestBytes ~/ 2) {
+      throw const FormatException('Invalid primary metadata.');
+    }
+    final primaryBytes = await primary.readAsBytes();
+    final active = _decode(utf8.decode(primaryBytes), root).expand((d) => d.pagePaths).toSet();
+    final manifest = File('${verified.identity}/manifest.json');
+    final manifestHash = await _scannerEvidenceHash(manifest);
+    final entries = <Map<String, Object>>[];
+    for (final sourcePath in verified.originalPaths) {
+      final destination = destinations[sourcePath]!;
+      if (!active.contains(destination)) throw const FormatException('Destination is not committed.');
+      final relative = destination.substring(root.path.length + 1);
+      final parts = relative.split('/');
+      if (parts.length != 2 || parts.any((part) => !_safeComponent(part)) ||
+          destination != '${root.path}/$relative' ||
+          await FileSystemEntity.type('${root.path}/${parts.first}', followLinks: false) != FileSystemEntityType.directory) {
+        throw const FormatException('Invalid destination path.');
+      }
+      final source = File(sourcePath), target = File(destination);
+      final sourceStat = await source.stat(), targetStat = await target.stat();
+      final sourceHash = await _scannerEvidenceHash(source);
+      final targetHash = await _scannerEvidenceHash(target);
+      if (sourceStat.size != targetStat.size || sourceHash != targetHash ||
+          !_sameSourceStat(sourceStat, await source.stat()) ||
+          !_sameSourceStat(targetStat, await target.stat())) {
+        throw const FormatException('Scanner destination differs.');
+      }
+      entries.add({'original': _fileName(sourcePath), 'destination': relative,
+        'bytes': sourceStat.size, 'sha256': sourceHash});
+    }
+    await session.revalidate();
+    if (!listEquals(primaryBytes, await primary.readAsBytes()) ||
+        manifestHash != await _scannerEvidenceHash(manifest)) {
+      throw const FormatException('Scanner evidence changed.');
+    }
+    return {'version': 1, 'sessionId': verified.id, 'sessionIdentity': verified.identity,
+      'manifestSha256': manifestHash, 'primarySha256': sha256.convert(primaryBytes).toString(),
+      'entries': entries};
+  }
+
+  static Future<String> _scannerEvidenceHash(File file) async {
+    if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
+      throw const FormatException('Evidence is not a regular file.');
+    }
+    final before = await file.stat();
+    final hash = (await sha256.bind(file.openRead()).first).toString();
+    if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file ||
+        !_sameSourceStat(before, await file.stat())) {
+      throw const FormatException('Evidence changed.');
+    }
+    return hash;
+  }
+
   // Receipts are evidence only; they do not authorize collection. Rechecking
   // after commit binds each entry to the bytes of the committed generation.
   static Future<void> _publishScannerReceipt(
@@ -1741,6 +2051,7 @@ class DocumentStorageService {
     if (await primary.readAsString() != expectedPrimary) return;
     final entries = <Map<String, Object>>[];
     for (final session in sessions) {
+      if (session.isPartialRecovery) continue;
       final indexes = <int>[
         for (var i = 0; i < sources.length; i++)
           if (session.originalPaths.contains(sources[i])) i,

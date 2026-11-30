@@ -19,11 +19,13 @@ import 'package:flutter/services.dart';
 class ScanReviewScreen extends StatefulWidget {
   final List<String> imagePaths;
   final ScannerSession? scannerSession;
+  final ScannerSessionLeaseOwner? leaseOwner;
 
   const ScanReviewScreen({
     super.key,
     required this.imagePaths,
     this.scannerSession,
+    this.leaseOwner,
   });
 
   @override
@@ -34,6 +36,7 @@ class ScanReviewScreen extends StatefulWidget {
 class _ScanReviewScreenState extends State<ScanReviewScreen> {
   late List<String> _imagePaths;
   final _scannerSessions = ScannerSessionTracker();
+  late final ScannerSessionLeaseOwner _leaseOwner;
 
   int _currentPage = 0;
 
@@ -48,13 +51,24 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       widget.imagePaths,
     );
     _scannerSessions.add(widget.scannerSession);
+    _leaseOwner = widget.leaseOwner ?? ScannerSessionLeaseOwner();
+  }
+
+  @override
+  void dispose() {
+    // When supplied by a route, the route owns disposal through its reverse
+    // transition. The owner continues to retain any in-flight operations.
+    if (widget.leaseOwner == null) _leaseOwner.dispose();
+    super.dispose();
   }
 
   // ============================================================
   // CROP CURRENT PAGE
   // ============================================================
 
-  Future<void> _cropCurrentPage() async {
+  Future<void> _cropCurrentPage() => _leaseOwner.run(_cropCurrentPageImpl);
+
+  Future<void> _cropCurrentPageImpl() async {
     if (_imagePaths.isEmpty || _editing) {
       return;
     }
@@ -146,7 +160,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   // ROTATE CURRENT PAGE
   // ============================================================
 
-  Future<void> _rotateCurrentPage() async {
+  Future<void> _rotateCurrentPage() => _leaseOwner.run(_rotateCurrentPageImpl);
+
+  Future<void> _rotateCurrentPageImpl() async {
     if (_imagePaths.isEmpty || _editing) {
       return;
     }
@@ -246,7 +262,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   // REORDER PAGES
   // ============================================================
 
-  Future<void> _reorderPages() async {
+  Future<void> _reorderPages() => _leaseOwner.run(_reorderPagesImpl);
+
+  Future<void> _reorderPagesImpl() async {
     if (_imagePaths.length < 2 || _editing) {
       return;
     }
@@ -384,7 +402,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
 // ADD PAGE FROM NATIVE DOCUMENT SCANNER
 // ============================================================
 
-  Future<void> _addPagesFromScanner() async {
+  Future<void> _addPagesFromScanner() => _leaseOwner.run(_addPagesFromScannerImpl);
+
+  Future<void> _addPagesFromScannerImpl() async {
     if (_editing) {
       return;
     }
@@ -393,7 +413,10 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       _editing = true;
     });
 
+    ScannerOperationGuard? scannerGuard;
     try {
+      if (Platform.isIOS) scannerGuard = await ScannerOperationGuard.acquire();
+      if (!mounted) return;
       final result =
       await FlutterDocScanner().getScanDocuments();
 
@@ -408,7 +431,15 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         return;
       }
 
-      final scannerSession = await ScannerSessionService.tryRead(newPages);
+      final acquired = await ScannerSessionLeaseRegistry.readAndAcquire(newPages);
+      final scannerSession = acquired?.$1;
+      _leaseOwner.add(acquired?.$2);
+      if (acquired == null) {
+        _leaseOwner.addGuard(scannerGuard);
+      } else {
+        await scannerGuard?.release();
+      }
+      scannerGuard = null;
       if (!mounted) {
         return;
       }
@@ -440,6 +471,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         ),
       );
     } finally {
+      await scannerGuard?.release();
       if (mounted) {
         setState(() {
           _editing = false;
@@ -572,7 +604,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   // SAVE DOCUMENT
   // ============================================================
 
-  Future<void> _saveDocument() async {
+  Future<void> _saveDocument() => _leaseOwner.run(_saveDocumentImpl);
+
+  Future<void> _saveDocumentImpl() async {
     final l10n =
     AppLocalizations.of(context)!;
 
@@ -693,7 +727,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   // UI
   // ============================================================
 
-  Future<void> _recognizeText() async {
+  Future<void> _recognizeText() => _leaseOwner.run(_recognizeTextImpl);
+
+  Future<void> _recognizeTextImpl() async {
     if (_saving || _editing || _imagePaths.isEmpty) return;
 
     setState(() {

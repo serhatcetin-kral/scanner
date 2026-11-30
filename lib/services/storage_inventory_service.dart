@@ -110,6 +110,7 @@ class StorageInventoryService {
           }
           if (p.dirname(path) == rootPath) {
             final name = p.basename(path);
+            if ((isIosForTesting ?? Platform.isIOS) && name.startsWith('scanner-cleanup-intent.')) return StorageInventoryCategory.scannerSession;
             if (name == 'documents.json') return StorageInventoryCategory.metadata;
             if (name == 'documents.json.bak' || name == 'documents.json.tmp' ||
                 name == 'documents.json.bak.tmp' ||

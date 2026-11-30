@@ -33,6 +33,7 @@ class _EditDocumentPagesScreenState
     extends State<EditDocumentPagesScreen> {
   late List<String> _imagePaths;
   final _scannerSessions = ScannerSessionTracker();
+  final _leaseOwner = ScannerSessionLeaseOwner();
 
   final ImagePicker _imagePicker = ImagePicker();
 
@@ -50,11 +51,19 @@ class _EditDocumentPagesScreenState
   }
 
 
+  @override
+  void dispose() {
+    _leaseOwner.dispose();
+    super.dispose();
+  }
+
   // ============================================================
   // FILTER CURRENT PAGE
   // ============================================================
 
-  Future<void> _filterCurrentPage() async {
+  Future<void> _filterCurrentPage() => _leaseOwner.run(_filterCurrentPageImpl);
+
+  Future<void> _filterCurrentPageImpl() async {
     if (_imagePaths.isEmpty || _editing || _saving) {
       return;
     }
@@ -109,7 +118,9 @@ class _EditDocumentPagesScreenState
 
 
 
-  Future<void> _cropCurrentPage() async {
+  Future<void> _cropCurrentPage() => _leaseOwner.run(_cropCurrentPageImpl);
+
+  Future<void> _cropCurrentPageImpl() async {
     if (_imagePaths.isEmpty ||
         _editing ||
         _saving) {
@@ -210,7 +221,9 @@ class _EditDocumentPagesScreenState
   // ROTATE CURRENT PAGE
   // ============================================================
 
-  Future<void> _straightenCurrentPage() async {
+  Future<void> _straightenCurrentPage() => _leaseOwner.run(_straightenCurrentPageImpl);
+
+  Future<void> _straightenCurrentPageImpl() async {
     if (_imagePaths.isEmpty || _editing || _saving) {
       return;
     }
@@ -236,7 +249,9 @@ class _EditDocumentPagesScreenState
     });
   }
 
-  Future<void> _rotateCurrentPage() async {
+  Future<void> _rotateCurrentPage() => _leaseOwner.run(_rotateCurrentPageImpl);
+
+  Future<void> _rotateCurrentPageImpl() async {
     if (_imagePaths.isEmpty ||
         _editing ||
         _saving) {
@@ -426,7 +441,9 @@ class _EditDocumentPagesScreenState
   // ADD PAGE FROM DOCUMENT SCANNER
   // ============================================================
 
-  Future<void> _addPagesFromScanner() async {
+  Future<void> _addPagesFromScanner() => _leaseOwner.run(_addPagesFromScannerImpl);
+
+  Future<void> _addPagesFromScannerImpl() async {
     if (_editing || _saving) {
       return;
     }
@@ -435,7 +452,10 @@ class _EditDocumentPagesScreenState
       _editing = true;
     });
 
+    ScannerOperationGuard? scannerGuard;
     try {
+      if (Platform.isIOS) scannerGuard = await ScannerOperationGuard.acquire();
+      if (!mounted) return;
       final result =
       await FlutterDocScanner()
           .getScanDocuments();
@@ -451,7 +471,15 @@ class _EditDocumentPagesScreenState
         return;
       }
 
-      final scannerSession = await ScannerSessionService.tryRead(newPages);
+      final acquired = await ScannerSessionLeaseRegistry.readAndAcquire(newPages);
+      final scannerSession = acquired?.$1;
+      _leaseOwner.add(acquired?.$2);
+      if (acquired == null) {
+        _leaseOwner.addGuard(scannerGuard);
+      } else {
+        await scannerGuard?.release();
+      }
+      scannerGuard = null;
       if (!mounted) {
         return;
       }
@@ -479,6 +507,7 @@ class _EditDocumentPagesScreenState
         ),
       );
     } finally {
+      await scannerGuard?.release();
       if (mounted) {
         setState(() {
           _editing = false;
@@ -647,7 +676,9 @@ class _EditDocumentPagesScreenState
   // REORDER PAGES
   // ============================================================
 
-  Future<void> _reorderPages() async {
+  Future<void> _reorderPages() => _leaseOwner.run(_reorderPagesImpl);
+
+  Future<void> _reorderPagesImpl() async {
     if (_imagePaths.length < 2 ||
         _editing ||
         _saving) {
@@ -684,7 +715,9 @@ class _EditDocumentPagesScreenState
   // SAVE CHANGES
   // ============================================================
 
-  Future<void> _saveChanges() async {
+  Future<void> _saveChanges() => _leaseOwner.run(_saveChangesImpl);
+
+  Future<void> _saveChangesImpl() async {
     if (_saving ||
         _editing ||
         _imagePaths.isEmpty) {

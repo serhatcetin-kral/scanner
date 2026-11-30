@@ -52,7 +52,15 @@ class ScannerSessionDiscovery {
           result[path] = ScannerDiscoveredPage(path, ScannerPageStatus.possiblyUnsaved, session);
         }
       } catch (_) {
-        // Partial, corrupt and unknown sessions remain visible but uncertain.
+        try {
+          final session = await ScannerSessionService.readPartial(paths, storageRoot: storageRoot,
+              supportDirectory: testing ? support : null);
+          for (final path in paths) {
+            result[path] = ScannerDiscoveredPage(path, ScannerPageStatus.uncertain, session);
+          }
+        } catch (_) {
+          // Unexplained or malformed partial sessions remain uncertain.
+        }
       }
     }
     var receiptUncertain = !ownershipComplete;
@@ -120,7 +128,7 @@ class ScannerSessionDiscovery {
     } catch (_) { receiptUncertain = true; }
     for (final entry in result.entries.toList()) {
       final page = entry.value;
-      if (page.session == null) continue;
+      if (page.session == null || page.session!.isPartialRecovery) continue;
       result[entry.key] = ScannerDiscoveredPage(entry.key,
         confirmed.contains(entry.key) ? ScannerPageStatus.saved :
           (receiptUncertain || uncertainSources.contains(entry.key)) ? ScannerPageStatus.uncertain : ScannerPageStatus.possiblyUnsaved, page.session);
