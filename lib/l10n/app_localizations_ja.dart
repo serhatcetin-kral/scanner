@@ -348,4 +348,131 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get done => '完了';
+
+  @override
+  String get storageManagement => 'Storage Management';
+
+  @override
+  String get storageManagementSubtitle => 'View storage used by documents and files';
+
+  @override
+  String get storageTotal => 'Total inventoried storage';
+
+  @override
+  String get storageSaved => 'Saved document pages';
+
+  @override
+  String get storageRecovery => 'Recovery-protected files';
+
+  @override
+  String get storageExports => 'Exported files';
+
+  @override
+  String get storageExtracted => 'Saved extracted images';
+
+  @override
+  String get storageTemporary => 'Temporary files';
+
+  @override
+  String get storageTransactions => 'Transaction evidence';
+
+  @override
+  String get storageOther => 'Other files';
+
+  @override
+  String get storageIncomplete => 'Inventory is incomplete. Some files or sizes could not be checked, so these totals may be lower than actual usage.';
+
+  @override
+  String get storageRecoveryExplanation => 'Backups and recovery records can keep pages after a document is removed, so they remain available for recovery.';
+
+  @override
+  String get storageEmpty => 'No files were found in the inventoried locations.';
+
+  @override
+  String get storageError => 'Storage usage could not be loaded. Please try again.';
+
+  @override
+  String get storageRefresh => 'Refresh';
+
+  @override
+  String get storageRetry => 'Try again';
+
+  @override
+  String storageFileCount(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageScope => 'This inventory covers known app-owned locations. It does not include external copies or all system caches.';
+
+  @override
+  String get storageMetadata => 'Library metadata';
+
+  @override
+  String get storageRecoveryRecords => 'Recovery records';
+
+  @override
+  String get storageAppFiles => 'Application records';
+
+  @override
+  String get storageNoFiles => 'No files in this category.';
+
+  @override
+  String storageModified(Object date) {
+    return 'Modified: $date';
+  }
+
+  @override
+  String get storageDateUnknown => 'Modification date unavailable';
+
+  @override
+  String get storageReasonActive => 'Referenced by the current document library.';
+
+  @override
+  String get storageReasonRecovery => 'Referenced by recovery or pending storage records.';
+
+  @override
+  String get storageReasonExportPdf => 'PDF in the app’s export folder.';
+
+  @override
+  String get storageReasonExportImage => 'Image in the app’s temporary export folder.';
+
+  @override
+  String get storageReasonExtracted => 'Image in the saved extractions folder.';
+
+  @override
+  String get storageReasonTemporary => 'File in a known app temporary location.';
+
+  @override
+  String get storageReasonTransaction => 'File in the transaction evidence namespace; contents may be unverified.';
+
+  @override
+  String get storageReasonMetadata => 'Current library metadata file; contents may be unverified.';
+
+  @override
+  String get storageReasonRecoveryRecord => 'Recognized backup or recovery record name; contents may be unverified.';
+
+  @override
+  String get storageReasonAppFile => 'Recognized storage bookkeeping record name; contents may be unverified.';
+
+  @override
+  String get storageReasonUnknown => 'Not classified by the inventory. Its status and ownership are uncertain.';
+
+  @override
+  String get storageNameUnavailable => 'Unnamed file';
+
+  @override
+  String get storageSnapshotNotice => 'Details reflect the most recent inventory and may have changed.';
+
+  @override
+  String get storagePossibleScanner => 'Possible scanner leftovers';
+
+  @override
+  String get storageReasonPossibleScanner => 'This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed.';
 }

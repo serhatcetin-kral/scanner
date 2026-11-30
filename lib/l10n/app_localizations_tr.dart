@@ -348,4 +348,131 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get done => 'Tamamlandı';
+
+  @override
+  String get storageManagement => 'Depolama Yönetimi';
+
+  @override
+  String get storageManagementSubtitle => 'Belgelerin ve dosyaların kullandığı alanı görüntüleyin';
+
+  @override
+  String get storageTotal => 'Envanterdeki toplam depolama';
+
+  @override
+  String get storageSaved => 'Kaydedilmiş belge sayfaları';
+
+  @override
+  String get storageRecovery => 'Kurtarma için korunan dosyalar';
+
+  @override
+  String get storageExports => 'Dışa aktarılan dosyalar';
+
+  @override
+  String get storageExtracted => 'Kaydedilmiş çıkarılan görseller';
+
+  @override
+  String get storageTemporary => 'Geçici dosyalar';
+
+  @override
+  String get storageTransactions => 'İşlem kayıtları';
+
+  @override
+  String get storageOther => 'Diğer dosyalar';
+
+  @override
+  String get storageIncomplete => 'Envanter eksik. Bazı dosyalar veya boyutları kontrol edilemediğinden toplamlar gerçek kullanımdan düşük olabilir.';
+
+  @override
+  String get storageRecoveryExplanation => 'Yedekler ve kurtarma kayıtları, bir belge kaldırıldıktan sonra sayfalarını kurtarma için koruyabilir.';
+
+  @override
+  String get storageEmpty => 'Taranan konumlarda dosya bulunamadı.';
+
+  @override
+  String get storageError => 'Depolama kullanımı yüklenemedi. Lütfen tekrar deneyin.';
+
+  @override
+  String get storageRefresh => 'Yenile';
+
+  @override
+  String get storageRetry => 'Tekrar dene';
+
+  @override
+  String storageFileCount(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dosya',
+      one: '1 dosya',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageScope => 'Bu envanter, uygulamanın bilinen konumlarını kapsar. Harici kopyaları ve tüm sistem önbelleklerini içermez.';
+
+  @override
+  String get storageMetadata => 'Kitaplık üst verileri';
+
+  @override
+  String get storageRecoveryRecords => 'Kurtarma kayıtları';
+
+  @override
+  String get storageAppFiles => 'Uygulama kayıtları';
+
+  @override
+  String get storageNoFiles => 'Bu kategoride dosya yok.';
+
+  @override
+  String storageModified(Object date) {
+    return 'Değiştirilme: $date';
+  }
+
+  @override
+  String get storageDateUnknown => 'Değiştirilme tarihi bilinmiyor';
+
+  @override
+  String get storageReasonActive => 'Geçerli belge kitaplığında yer alıyor.';
+
+  @override
+  String get storageReasonRecovery => 'Kurtarma veya bekleyen depolama kayıtlarında yer alıyor.';
+
+  @override
+  String get storageReasonExportPdf => 'Uygulamanın dışa aktarma klasöründeki PDF.';
+
+  @override
+  String get storageReasonExportImage => 'Uygulamanın geçici dışa aktarma klasöründeki görsel.';
+
+  @override
+  String get storageReasonExtracted => 'Kaydedilen çıkarımlar klasöründeki görsel.';
+
+  @override
+  String get storageReasonTemporary => 'Uygulamanın bilinen geçici konumundaki dosya.';
+
+  @override
+  String get storageReasonTransaction => 'İşlem kaydı alanındaki dosya; içeriği doğrulanmamış olabilir.';
+
+  @override
+  String get storageReasonMetadata => 'Geçerli kitaplık üst veri dosyası; içeriği doğrulanmamış olabilir.';
+
+  @override
+  String get storageReasonRecoveryRecord => 'Bilinen yedek veya kurtarma kaydı adı; içeriği doğrulanmamış olabilir.';
+
+  @override
+  String get storageReasonAppFile => 'Bilinen depolama işlem kaydı adı; içeriği doğrulanmamış olabilir.';
+
+  @override
+  String get storageReasonUnknown => 'Envanterde sınıflandırılmadı. Durumu ve sahipliği belirsiz.';
+
+  @override
+  String get storageNameUnavailable => 'Adsız dosya';
+
+  @override
+  String get storageSnapshotNotice => 'Ayrıntılar son envanteri gösterir ve değişmiş olabilir.';
+
+  @override
+  String get storagePossibleScanner => 'Olası tarayıcı dosyaları';
+
+  @override
+  String get storageReasonPossibleScanner => 'Adı ve konumu bir iOS tarayıcı çıktısıyla eşleşiyor. Orijinal veya kaydedilmemiş bir tarama içerebilir; kaynağı ve güvenliği doğrulanmadı.';
 }

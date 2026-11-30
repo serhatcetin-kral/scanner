@@ -449,6 +449,56 @@ class DocumentStorageService {
     return directory;
   }
 
+  /// Runs a read-only inventory while storage mutations are serialized.
+  /// The callback must not invoke another serialized storage operation.
+  static Future<T> inspectStorageOwnership<T>(
+    Future<T> Function(Directory root, Set<String> active,
+            Set<String> protected, List<String> issues) inspect,
+  ) => _serialized(() async {
+    final root = _testRoot ?? Directory(
+      '${(await getApplicationDocumentsDirectory()).path}/$_documentsFolderName',
+    );
+    final active = <String>{};
+    final protected = <String>{};
+    final issues = <String>[];
+    try {
+      final type = await FileSystemEntity.type(root.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        return await inspect(root, active, protected, issues);
+      }
+      if (type != FileSystemEntityType.directory) {
+        throw const FormatException('Storage root is not a directory.');
+      }
+      final primary = File('${root.path}/$_metadataFileName');
+      if (await FileSystemEntity.type(primary.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        try {
+          active.addAll(_decode(await primary.readAsString(), root)
+              .expand((document) => document.pagePaths));
+        } catch (error) {
+          issues.add('Primary references could not be read: $error');
+        }
+      } else {
+        issues.add('Primary metadata is missing or not a regular file.');
+      }
+      try {
+        protected.addAll(await _protectedPages(root));
+      } catch (error) {
+        issues.add('Protected references could not be fully read: $error');
+      }
+      try {
+        final legacy = await _inspectLegacyJournals(root);
+        protected.addAll(legacy.protectedPaths.map((path) => '${root.path}/$path'));
+        if (legacy.deferCollection) issues.addAll(legacy.reasons);
+      } catch (error) {
+        issues.add('Legacy references could not be fully read: $error');
+      }
+    } catch (error) {
+      issues.add('Storage ownership could not be fully read: $error');
+    }
+    return inspect(root, active, protected, issues);
+  });
+
   static bool _safeComponent(String value) =>
       value.trim().isNotEmpty &&
       value != '.' &&

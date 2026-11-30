@@ -9,6 +9,7 @@ import 'package:upgrader/upgrader.dart';
 import '../l10n/app_localizations.dart';
 import '../services/app_prompt_service.dart';
 import 'how_to_use_screen.dart';
+import 'storage_management_screen.dart';
 import '../widgets/banner_ad_widget.dart';
 import '../services/ad_consent_service.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -264,6 +265,21 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
 
+          ),
+
+          const SizedBox(height: 28),
+
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: _SettingsIcon(icon: Icons.storage_outlined, colorScheme: colorScheme),
+              title: Text(l10n.storageManagement),
+              subtitle: Text(l10n.storageManagementSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                builder: (_) => const StorageManagementScreen(),
+              )),
+            ),
           ),
 
           const SizedBox(height: 28),

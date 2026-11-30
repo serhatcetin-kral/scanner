@@ -813,6 +813,240 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Done'**
   String get done;
+
+  /// No description provided for @storageManagement.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage Management'**
+  String get storageManagement;
+
+  /// No description provided for @storageManagementSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'View storage used by documents and files'**
+  String get storageManagementSubtitle;
+
+  /// No description provided for @storageTotal.
+  ///
+  /// In en, this message translates to:
+  /// **'Total inventoried storage'**
+  String get storageTotal;
+
+  /// No description provided for @storageSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved document pages'**
+  String get storageSaved;
+
+  /// No description provided for @storageRecovery.
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery-protected files'**
+  String get storageRecovery;
+
+  /// No description provided for @storageExports.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported files'**
+  String get storageExports;
+
+  /// No description provided for @storageExtracted.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved extracted images'**
+  String get storageExtracted;
+
+  /// No description provided for @storageTemporary.
+  ///
+  /// In en, this message translates to:
+  /// **'Temporary files'**
+  String get storageTemporary;
+
+  /// No description provided for @storageTransactions.
+  ///
+  /// In en, this message translates to:
+  /// **'Transaction evidence'**
+  String get storageTransactions;
+
+  /// No description provided for @storageOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other files'**
+  String get storageOther;
+
+  /// No description provided for @storageIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Inventory is incomplete. Some files or sizes could not be checked, so these totals may be lower than actual usage.'**
+  String get storageIncomplete;
+
+  /// No description provided for @storageRecoveryExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups and recovery records can keep pages after a document is removed, so they remain available for recovery.'**
+  String get storageRecoveryExplanation;
+
+  /// No description provided for @storageEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No files were found in the inventoried locations.'**
+  String get storageEmpty;
+
+  /// No description provided for @storageError.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage usage could not be loaded. Please try again.'**
+  String get storageError;
+
+  /// No description provided for @storageRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get storageRefresh;
+
+  /// No description provided for @storageRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get storageRetry;
+
+  /// No description provided for @storageFileCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file} other{{count} files}}'**
+  String storageFileCount(num count);
+
+  /// No description provided for @storageScope.
+  ///
+  /// In en, this message translates to:
+  /// **'This inventory covers known app-owned locations. It does not include external copies or all system caches.'**
+  String get storageScope;
+
+  /// No description provided for @storageMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Library metadata'**
+  String get storageMetadata;
+
+  /// No description provided for @storageRecoveryRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery records'**
+  String get storageRecoveryRecords;
+
+  /// No description provided for @storageAppFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Application records'**
+  String get storageAppFiles;
+
+  /// No description provided for @storageNoFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'No files in this category.'**
+  String get storageNoFiles;
+
+  /// No description provided for @storageModified.
+  ///
+  /// In en, this message translates to:
+  /// **'Modified: {date}'**
+  String storageModified(Object date);
+
+  /// No description provided for @storageDateUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Modification date unavailable'**
+  String get storageDateUnknown;
+
+  /// No description provided for @storageReasonActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Referenced by the current document library.'**
+  String get storageReasonActive;
+
+  /// No description provided for @storageReasonRecovery.
+  ///
+  /// In en, this message translates to:
+  /// **'Referenced by recovery or pending storage records.'**
+  String get storageReasonRecovery;
+
+  /// No description provided for @storageReasonExportPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF in the app’s export folder.'**
+  String get storageReasonExportPdf;
+
+  /// No description provided for @storageReasonExportImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Image in the app’s temporary export folder.'**
+  String get storageReasonExportImage;
+
+  /// No description provided for @storageReasonExtracted.
+  ///
+  /// In en, this message translates to:
+  /// **'Image in the saved extractions folder.'**
+  String get storageReasonExtracted;
+
+  /// No description provided for @storageReasonTemporary.
+  ///
+  /// In en, this message translates to:
+  /// **'File in a known app temporary location.'**
+  String get storageReasonTemporary;
+
+  /// No description provided for @storageReasonTransaction.
+  ///
+  /// In en, this message translates to:
+  /// **'File in the transaction evidence namespace; contents may be unverified.'**
+  String get storageReasonTransaction;
+
+  /// No description provided for @storageReasonMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Current library metadata file; contents may be unverified.'**
+  String get storageReasonMetadata;
+
+  /// No description provided for @storageReasonRecoveryRecord.
+  ///
+  /// In en, this message translates to:
+  /// **'Recognized backup or recovery record name; contents may be unverified.'**
+  String get storageReasonRecoveryRecord;
+
+  /// No description provided for @storageReasonAppFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Recognized storage bookkeeping record name; contents may be unverified.'**
+  String get storageReasonAppFile;
+
+  /// No description provided for @storageReasonUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Not classified by the inventory. Its status and ownership are uncertain.'**
+  String get storageReasonUnknown;
+
+  /// No description provided for @storageNameUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unnamed file'**
+  String get storageNameUnavailable;
+
+  /// No description provided for @storageSnapshotNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Details reflect the most recent inventory and may have changed.'**
+  String get storageSnapshotNotice;
+
+  /// No description provided for @storagePossibleScanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Possible scanner leftovers'**
+  String get storagePossibleScanner;
+
+  /// No description provided for @storageReasonPossibleScanner.
+  ///
+  /// In en, this message translates to:
+  /// **'This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed.'**
+  String get storageReasonPossibleScanner;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
