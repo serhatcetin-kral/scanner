@@ -122,7 +122,7 @@ packages:
     source: hosted
     version: "0.3.5+5"
   crypto:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: crypto
       sha256: c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf
@@ -225,10 +225,9 @@ packages:
   flutter_doc_scanner:
     dependency: "direct main"
     description:
-      name: flutter_doc_scanner
-      sha256: bd292288b64e1ec0ad9ac0b04454cef104fea9d63f7408cb70170591f92e11c6
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/flutter_doc_scanner"
+      relative: true
+    source: path
     version: "0.0.21"
   flutter_launcher_icons:
     dependency: "direct dev"

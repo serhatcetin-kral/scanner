@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/document_storage_service.dart';
+import '../services/scanner_session_service.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -17,10 +18,12 @@ import 'recognized_text_screen.dart';
 import 'package:flutter/services.dart';
 class ScanReviewScreen extends StatefulWidget {
   final List<String> imagePaths;
+  final ScannerSession? scannerSession;
 
   const ScanReviewScreen({
     super.key,
     required this.imagePaths,
+    this.scannerSession,
   });
 
   @override
@@ -30,6 +33,7 @@ class ScanReviewScreen extends StatefulWidget {
 
 class _ScanReviewScreenState extends State<ScanReviewScreen> {
   late List<String> _imagePaths;
+  final _scannerSessions = ScannerSessionTracker();
 
   int _currentPage = 0;
 
@@ -43,6 +47,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     _imagePaths = List<String>.from(
       widget.imagePaths,
     );
+    _scannerSessions.add(widget.scannerSession);
   }
 
   // ============================================================
@@ -403,11 +408,13 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         return;
       }
 
+      final scannerSession = await ScannerSessionService.tryRead(newPages);
       if (!mounted) {
         return;
       }
 
       setState(() {
+        _scannerSessions.add(scannerSession);
         _imagePaths.addAll(
           newPages,
         );
@@ -640,6 +647,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       await DocumentStorageService.saveDocument(
         name: documentName.trim(),
         sourceImagePaths: _imagePaths,
+        scannerSessions: _scannerSessions.sessions,
       );
 
       if (!mounted) {

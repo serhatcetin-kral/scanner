@@ -475,4 +475,63 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storageReasonPossibleScanner => 'Adı ve konumu bir iOS tarayıcı çıktısıyla eşleşiyor. Orijinal veya kaydedilmemiş bir tarama içerebilir; kaynağı ve güvenliği doğrulanmadı.';
+
+  @override
+  String get storageFreeUp => 'Depolamada Yer Aç';
+
+  @override
+  String get storageFreeConfirmTitle => 'Depolamada yer açılsın mı?';
+
+  @override
+  String get storageFreeConfirmBody => 'Yalnızca uygulamanın mevcut kurtarma korumalarıyla güvenle kaldırabileceği dosyalar kaldırılır. Olası tarayıcı dosyaları ve dışa aktarılanlar dahil diğer dosyalar korunur.';
+
+  @override
+  String get storageFreeConfirm => 'Yer aç';
+
+  @override
+  String get storageFreeWorking => 'Depolama kontrol ediliyor ve yer açılıyor…';
+
+  @override
+  String get storageFreeNone => 'Şu anda güvenle kaldırılabilecek dosya yok.';
+
+  @override
+  String storageFreeResult(int count, String size) {
+    return '$count dosya kaldırıldı ($size).';
+  }
+
+  @override
+  String get storageFreeIncomplete => 'Temizlik tüm uygun dosyaları kontrol edemedi veya kaldıramadı. Bazı dosyalar korunuyor ya da kontrol edilemedi.';
+
+  @override
+  String get storageFreeError => 'Depolama temizliği tamamlanamadı. Lütfen tekrar deneyin.';
+
+  @override
+  String get scannerSessions => 'Tarayıcı Oturumları';
+
+  @override
+  String get scannerSessionFile => 'Tarayıcı oturum kaydı veya dosyası.';
+
+  @override
+  String get scannerSaved => 'Kaydedildiği doğrulanan girdi';
+
+  @override
+  String get scannerUnsaved => 'Kaydedilmemiş olabilecek orijinal';
+
+  @override
+  String get scannerUncertain => 'Belirsiz veya eksik oturum';
+
+  @override
+  String get scannerPreview => 'Orijinali önizle';
+
+  @override
+  String get scannerReopen => 'Tarama incelemesinde aç';
+
+  @override
+  String get scannerOriginalWarning => 'Bu, orijinal taramadır. Tamamlanmamış kırpma, döndürme ve filtreler geri yüklenmez.';
+
+  @override
+  String get scannerPreviewError => 'Bu orijinal açılamadı.';
+
+  @override
+  String get scannerSessionChanged => 'Oturum doğrulanamadı. Dosyaları korunuyor.';
 }

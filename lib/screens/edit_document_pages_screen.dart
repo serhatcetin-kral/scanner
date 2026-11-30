@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/app_localizations.dart';
 import '../models/scanned_document.dart';
 import '../services/document_storage_service.dart';
+import '../services/scanner_session_service.dart';
 
 import 'document_filter_preview_screen.dart';
 import 'document_straighten_screen.dart';
@@ -31,6 +32,7 @@ class EditDocumentPagesScreen extends StatefulWidget {
 class _EditDocumentPagesScreenState
     extends State<EditDocumentPagesScreen> {
   late List<String> _imagePaths;
+  final _scannerSessions = ScannerSessionTracker();
 
   final ImagePicker _imagePicker = ImagePicker();
 
@@ -449,11 +451,13 @@ class _EditDocumentPagesScreenState
         return;
       }
 
+      final scannerSession = await ScannerSessionService.tryRead(newPages);
       if (!mounted) {
         return;
       }
 
       setState(() {
+        _scannerSessions.add(scannerSession);
         _imagePaths.addAll(
           newPages,
         );
@@ -697,6 +701,7 @@ class _EditDocumentPagesScreenState
           .updateDocumentPages(
         document: widget.document,
         sourceImagePaths: _imagePaths,
+        scannerSessions: _scannerSessions.sessions,
       );
 
       if (!mounted) {

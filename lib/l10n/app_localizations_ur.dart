@@ -475,4 +475,63 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get storageReasonPossibleScanner => 'This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed.';
+
+  @override
+  String get storageFreeUp => 'Free Up Storage';
+
+  @override
+  String get storageFreeConfirmTitle => 'Free up storage?';
+
+  @override
+  String get storageFreeConfirmBody => 'Remove only files the app can safely reclaim using its existing recovery protections. Other files, including possible scanner leftovers and exports, will remain.';
+
+  @override
+  String get storageFreeConfirm => 'Free up';
+
+  @override
+  String get storageFreeWorking => 'Checking and reclaiming storage…';
+
+  @override
+  String get storageFreeNone => 'No files can currently be safely reclaimed.';
+
+  @override
+  String storageFreeResult(int count, String size) {
+    return 'Reclaimed $count files ($size).';
+  }
+
+  @override
+  String get storageFreeIncomplete => 'Cleanup could not finish checking or removing all eligible files. Some files remain protected or could not be checked.';
+
+  @override
+  String get storageFreeError => 'Storage cleanup could not be completed. Please try again.';
+
+  @override
+  String get scannerSessions => 'Scanner Sessions';
+
+  @override
+  String get scannerSessionFile => 'Scanner session record or file.';
+
+  @override
+  String get scannerSaved => 'Verified saved input';
+
+  @override
+  String get scannerUnsaved => 'Potentially unsaved original';
+
+  @override
+  String get scannerUncertain => 'Uncertain or incomplete session';
+
+  @override
+  String get scannerPreview => 'Preview original';
+
+  @override
+  String get scannerReopen => 'Open in scan review';
+
+  @override
+  String get scannerOriginalWarning => 'This is the original scan. Unfinished crops, rotations and filters are not restored.';
+
+  @override
+  String get scannerPreviewError => 'This original could not be opened.';
+
+  @override
+  String get scannerSessionChanged => 'The session could not be verified. Its files are preserved.';
 }

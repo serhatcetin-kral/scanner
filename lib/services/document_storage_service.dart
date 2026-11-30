@@ -5,8 +5,10 @@ import 'dart:math';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+import 'package:crypto/crypto.dart';
 
 import '../models/scanned_document.dart';
+import 'scanner_session_service.dart';
 
 /// Outcomes are provisional. `decoded` means the current decoder returned an
 /// image; it does not certify complete or strictly bounded validation.
@@ -399,7 +401,21 @@ class LegacyJournalInspection {
       reasons = List.unmodifiable(reasons);
 }
 
+class StorageReclamationResult {
+  const StorageReclamationResult({required this.files, required this.bytes, required this.incomplete});
+  final int files;
+  final int bytes;
+  final bool incomplete;
+}
+
+class _ReclamationCounts {
+  int files = 0;
+  int bytes = 0;
+  bool incomplete = false;
+}
+
 class DocumentStorageService {
+  static bool _reclamationRunning = false;
   static Directory? _testRoot;
   static Future<void> Function(String operation)? _testFault;
 
@@ -1713,9 +1729,97 @@ class DocumentStorageService {
     return paths;
   }
 
+  // Receipts are evidence only; they do not authorize collection. Rechecking
+  // after commit binds each entry to the bytes of the committed generation.
+  static Future<void> _publishScannerReceipt(
+    Directory root, String transaction, List<ScannedDocument> documents,
+    List<String> sources, List<String> destinations, List<ScannerSession> sessions,
+  ) async {
+    if (sessions.isEmpty) return;
+    final expectedPrimary = _encode(documents);
+    final primary = File('${root.path}/$_metadataFileName');
+    if (await primary.readAsString() != expectedPrimary) return;
+    final entries = <Map<String, Object>>[];
+    for (final session in sessions) {
+      final indexes = <int>[
+        for (var i = 0; i < sources.length; i++)
+          if (session.originalPaths.contains(sources[i])) i,
+      ];
+      if (indexes.isEmpty) continue;
+      final verified = await session.revalidate();
+      if (verified.id != session.id || !listEquals(verified.originalPaths, session.originalPaths)) {
+        throw const FormatException('Scanner session changed.');
+      }
+      for (final i in indexes) {
+        final source = File(sources[i]);
+        final target = File(destinations[i]);
+        if (await FileSystemEntity.type(source.path, followLinks: false) != FileSystemEntityType.file ||
+            await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.file) {
+          throw const FormatException('Scanner receipt source changed.');
+        }
+        final sourceStat = await source.stat();
+        final targetStat = await target.stat();
+        await _verifyStagedCopy(source, target, sourceStat);
+        final sourceHash = await sha256.bind(source.openRead()).first;
+        final targetHash = await sha256.bind(target.openRead()).first;
+        if (sourceHash != targetHash || !_sameSourceStat(sourceStat, await source.stat()) ||
+            !_sameSourceStat(targetStat, await target.stat())) {
+          throw const FormatException('Scanner receipt bytes changed.');
+        }
+        entries.add({
+          'sessionId': session.id,
+          'source': _fileName(source.path),
+          'destination': '${_fileName(target.parent.path)}/${_fileName(target.path)}',
+          'bytes': sourceStat.size,
+          'sha256': sourceHash.toString(),
+        });
+      }
+    }
+    if (entries.isEmpty) return;
+    if (await primary.readAsString() != expectedPrimary) throw StateError('Metadata changed.');
+    final bytes = utf8.encode(jsonEncode({
+      'version': 1,
+      'transactionId': transaction,
+      'primarySha256': sha256.convert(utf8.encode(expectedPrimary)).toString(),
+      'entries': entries,
+    }));
+    final target = File('${root.path}/scanner-receipt.v1.$transaction.json');
+    final temp = File('${target.path}.tmp');
+    if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound ||
+        await FileSystemEntity.type(temp.path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw const FormatException('Scanner receipt already exists.');
+    }
+    await temp.create(exclusive: true);
+    await _checkpoint('scannerReceiptCreated');
+    final output = await temp.open(mode: FileMode.write);
+    try {
+      await output.writeFrom(bytes);
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+    if (!listEquals(bytes, await temp.readAsBytes())) throw const FormatException('Receipt readback failed.');
+    await _checkpoint('scannerReceiptPublish');
+    await temp.rename(target.path);
+    if (!listEquals(bytes, await target.readAsBytes())) throw const FormatException('Receipt publication failed.');
+  }
+
+  static Future<void> _bestEffortScannerReceipt(
+    Directory root, String transaction, List<ScannedDocument> documents,
+    List<String> sources, List<String> destinations, List<ScannerSession> sessions,
+  ) async {
+    try {
+      await _publishScannerReceipt(root, transaction, documents, sources, destinations, sessions);
+    } catch (_) {
+      // A confirmed document save stays successful; original session files and
+      // any partial receipt are retained without granting deletion authority.
+    }
+  }
+
   static Future<ScannedDocument> saveDocument({
     required String name,
     required List<String> sourceImagePaths,
+    List<ScannerSession> scannerSessions = const [],
   }) => _serialized(() async {
     if (sourceImagePaths.isEmpty) {
       throw ArgumentError('A document must contain at least one page.');
@@ -1767,6 +1871,7 @@ class DocumentStorageService {
     documents.insert(0, document);
     await _advanceTransaction(root, transaction, 'metadata-prepared');
     await _commitTransactionMetadata(root, transaction, documents);
+    await _bestEffortScannerReceipt(root, transaction, documents, sourceImagePaths, paths, scannerSessions);
     await _bestEffortCleanup(root);
     return document;
   });
@@ -1795,6 +1900,7 @@ class DocumentStorageService {
   static Future<ScannedDocument> updateDocumentPages({
     required ScannedDocument document,
     required List<String> sourceImagePaths,
+    List<ScannerSession> scannerSessions = const [],
   }) => _serialized(() async {
     final root = await _getDocumentsFolder();
     await _beforeMetadataMutation(root);
@@ -1840,6 +1946,7 @@ class DocumentStorageService {
     documents[index] = updated;
     await _advanceTransaction(root, transaction, 'metadata-prepared');
     await _commitTransactionMetadata(root, transaction, documents);
+    await _bestEffortScannerReceipt(root, transaction, documents, sourceImagePaths, paths, scannerSessions);
     await _bestEffortCleanup(root);
     return updated;
   });
@@ -2076,6 +2183,30 @@ class DocumentStorageService {
     await _collectUnlocked(await _getDocumentsFolder());
   });
 
+  /// Uses the same collector and counts only files confirmed absent after it
+  /// removed them. An incomplete result can include earlier successful removals.
+  static Future<StorageReclamationResult> reclaimStorage() async {
+    if (_reclamationRunning) throw StateError('Storage cleanup already running.');
+    _reclamationRunning = true;
+    final counts = _ReclamationCounts();
+    try {
+      await _serialized(() async {
+        try {
+          await _collectUnlocked(await _getDocumentsFolder(), counts: counts);
+        } on FormatException {
+          counts.incomplete = true;
+        } on FileSystemException {
+          counts.incomplete = true;
+        } catch (_) {
+          counts.incomplete = true;
+        }
+      });
+      return StorageReclamationResult(files: counts.files, bytes: counts.bytes, incomplete: counts.incomplete);
+    } finally {
+      _reclamationRunning = false;
+    }
+  }
+
   static Future<void> _bestEffortCleanup(Directory root) async {
     try {
       await _collectUnlocked(root);
@@ -2086,7 +2217,7 @@ class DocumentStorageService {
     }
   }
 
-  static Future<void> _collectUnlocked(Directory root) async {
+  static Future<void> _collectUnlocked(Directory root, {_ReclamationCounts? counts}) async {
     if (!await File('${root.path}/$_metadataFileName').exists()) {
       if (await _canInitialize(root)) return;
       throw const FormatException(
@@ -2122,22 +2253,30 @@ class DocumentStorageService {
         if (parentType != FileSystemEntityType.directory ||
             await parent.resolveSymbolicLinks() != '$canonicalRoot/${parts.first}') {
           complete = false;
+          if (counts != null) counts.incomplete = true;
           continue;
         }
         final type = await FileSystemEntity.type(path, followLinks: false);
         if (type == FileSystemEntityType.notFound) continue;
         if (type != FileSystemEntityType.file) {
           complete = false;
+          if (counts != null) counts.incomplete = true;
           continue;
         }
         try {
+          final size = counts == null ? 0 : await File(path).length();
           await _checkpoint('cleanupDelete');
           await File(path).delete();
           if (await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.notFound) {
             complete = false;
+            if (counts != null) counts.incomplete = true;
+          } else if (counts != null) {
+            counts.files++;
+            counts.bytes += size;
           }
         } on FileSystemException {
           complete = false;
+          if (counts != null) counts.incomplete = true;
         }
       }
       if (complete) {
@@ -2148,8 +2287,18 @@ class DocumentStorageService {
         if (await FileSystemEntity.type(tx, followLinks: false) == FileSystemEntityType.notFound &&
             await FileSystemEntity.type('$tx.tmp', followLinks: false) == FileSystemEntityType.notFound) {
           try {
+            final size = counts == null ? 0 : await File(entry.key).length();
             await File(entry.key).delete();
+            if (counts != null) {
+              if (await FileSystemEntity.type(entry.key, followLinks: false) == FileSystemEntityType.notFound) {
+                counts.files++;
+                counts.bytes += size;
+              } else {
+                counts.incomplete = true;
+              }
+            }
           } on FileSystemException {
+            if (counts != null) counts.incomplete = true;
             // Retrying a completed authority is safe.
           }
         }

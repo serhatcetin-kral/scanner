@@ -149,5 +149,34 @@
   "storageNameUnavailable": "Adsız dosya",
   "storageSnapshotNotice": "Ayrıntılar son envanteri gösterir ve değişmiş olabilir.",
   "storagePossibleScanner": "Olası tarayıcı dosyaları",
-  "storageReasonPossibleScanner": "Adı ve konumu bir iOS tarayıcı çıktısıyla eşleşiyor. Orijinal veya kaydedilmemiş bir tarama içerebilir; kaynağı ve güvenliği doğrulanmadı."
+  "storageReasonPossibleScanner": "Adı ve konumu bir iOS tarayıcı çıktısıyla eşleşiyor. Orijinal veya kaydedilmemiş bir tarama içerebilir; kaynağı ve güvenliği doğrulanmadı.",
+  "storageFreeUp": "Depolamada Yer Aç",
+  "storageFreeConfirmTitle": "Depolamada yer açılsın mı?",
+  "storageFreeConfirmBody": "Yalnızca uygulamanın mevcut kurtarma korumalarıyla güvenle kaldırabileceği dosyalar kaldırılır. Olası tarayıcı dosyaları ve dışa aktarılanlar dahil diğer dosyalar korunur.",
+  "storageFreeConfirm": "Yer aç",
+  "storageFreeWorking": "Depolama kontrol ediliyor ve yer açılıyor…",
+  "storageFreeNone": "Şu anda güvenle kaldırılabilecek dosya yok.",
+  "storageFreeResult": "{count} dosya kaldırıldı ({size}).",
+  "storageFreeIncomplete": "Temizlik tüm uygun dosyaları kontrol edemedi veya kaldıramadı. Bazı dosyalar korunuyor ya da kontrol edilemedi.",
+  "storageFreeError": "Depolama temizliği tamamlanamadı. Lütfen tekrar deneyin.",
+  "@storageFreeResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "scannerSessions": "Tarayıcı Oturumları",
+  "scannerSessionFile": "Tarayıcı oturum kaydı veya dosyası.",
+  "scannerSaved": "Kaydedildiği doğrulanan girdi",
+  "scannerUnsaved": "Kaydedilmemiş olabilecek orijinal",
+  "scannerUncertain": "Belirsiz veya eksik oturum",
+  "scannerPreview": "Orijinali önizle",
+  "scannerReopen": "Tarama incelemesinde aç",
+  "scannerOriginalWarning": "Bu, orijinal taramadır. Tamamlanmamış kırpma, döndürme ve filtreler geri yüklenmez.",
+  "scannerPreviewError": "Bu orijinal açılamadı.",
+  "scannerSessionChanged": "Oturum doğrulanamadı. Dosyaları korunuyor."
 }

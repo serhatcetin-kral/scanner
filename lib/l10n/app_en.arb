@@ -149,5 +149,34 @@
   "storageNameUnavailable": "Unnamed file",
   "storageSnapshotNotice": "Details reflect the most recent inventory and may have changed.",
   "storagePossibleScanner": "Possible scanner leftovers",
-  "storageReasonPossibleScanner": "This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed."
+  "storageReasonPossibleScanner": "This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed.",
+  "storageFreeUp": "Free Up Storage",
+  "storageFreeConfirmTitle": "Free up storage?",
+  "storageFreeConfirmBody": "Remove only files the app can safely reclaim using its existing recovery protections. Other files, including possible scanner leftovers and exports, will remain.",
+  "storageFreeConfirm": "Free up",
+  "storageFreeWorking": "Checking and reclaiming storage…",
+  "storageFreeNone": "No files can currently be safely reclaimed.",
+  "storageFreeResult": "Reclaimed {count} files ({size}).",
+  "storageFreeIncomplete": "Cleanup could not finish checking or removing all eligible files. Some files remain protected or could not be checked.",
+  "storageFreeError": "Storage cleanup could not be completed. Please try again.",
+  "@storageFreeResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "scannerSessions": "Scanner Sessions",
+  "scannerSessionFile": "Scanner session record or file.",
+  "scannerSaved": "Verified saved input",
+  "scannerUnsaved": "Potentially unsaved original",
+  "scannerUncertain": "Uncertain or incomplete session",
+  "scannerPreview": "Preview original",
+  "scannerReopen": "Open in scan review",
+  "scannerOriginalWarning": "This is the original scan. Unfinished crops, rotations and filters are not restored.",
+  "scannerPreviewError": "This original could not be opened.",
+  "scannerSessionChanged": "The session could not be verified. Its files are preserved."
 }

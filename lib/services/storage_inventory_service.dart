@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'document_storage_service.dart';
+import 'scanner_session_discovery.dart';
 
 enum StorageInventoryCategory {
   activePage,
@@ -18,15 +19,17 @@ enum StorageInventoryCategory {
   recoveryRecord,
   applicationFile,
   possibleScannerOutput,
+  scannerSession,
   unknown,
 }
 
 class StorageInventoryFile {
-  const StorageInventoryFile(this.path, this.bytes, this.category, {this.modified});
+  const StorageInventoryFile(this.path, this.bytes, this.category, {this.modified, this.scannerPage});
   final String path;
   final int bytes;
   final StorageInventoryCategory category;
   final DateTime? modified;
+  final ScannerDiscoveredPage? scannerPage;
 }
 
 /// Byte totals are lower bounds when [issues] is not empty. Symbolic links and
@@ -51,14 +54,15 @@ class StorageInventoryService {
     @visibleForTesting Directory? documentsDirectory,
     @visibleForTesting Directory? temporaryDirectory,
     @visibleForTesting bool? isIosForTesting,
+    @visibleForTesting Directory? supportDirectory,
   }) async {
     if (isIosForTesting != null &&
         (documentsDirectory == null || temporaryDirectory == null)) {
       throw ArgumentError('Platform override requires temporary test directories.');
     }
-    if (documentsDirectory != null || temporaryDirectory != null) {
+    if (documentsDirectory != null || temporaryDirectory != null || supportDirectory != null) {
       final system = await Directory.systemTemp.resolveSymbolicLinks();
-      for (final directory in [documentsDirectory, temporaryDirectory]) {
+      for (final directory in [documentsDirectory, temporaryDirectory, supportDirectory]) {
         if (directory != null) {
           final resolved = await directory.resolveSymbolicLinks();
           if (!p.isWithin(system, resolved)) {
@@ -69,6 +73,9 @@ class StorageInventoryService {
     }
     final documents = documentsDirectory ?? await getApplicationDocumentsDirectory();
     final temporary = temporaryDirectory ?? await getTemporaryDirectory();
+    final isIos = isIosForTesting ?? Platform.isIOS;
+    final support = !isIos ? null : supportDirectory ??
+        (documentsDirectory != null || temporaryDirectory != null ? null : await getApplicationSupportDirectory());
     return DocumentStorageService.inspectStorageOwnership(
       (root, active, protected, ownershipIssues) async {
         final files = <StorageInventoryFile>[];
@@ -83,10 +90,21 @@ class StorageInventoryService {
             : tempPath;
         final activePaths = active.map(p.normalize).toSet();
         final protectedPaths = protected.map(p.normalize).toSet();
+        final scannerRoot = support == null ? null : p.normalize(p.join(support.absolute.path, 'scanner_sessions', 'v1'));
+        var scannerPages = <String, ScannerDiscoveredPage>{};
+        if (support != null) {
+          try {
+            scannerPages = await ScannerSessionDiscovery.inspect(support: support, storageRoot: root,
+                active: activePaths, ownershipComplete: ownershipIssues.isEmpty, testing: supportDirectory != null);
+          } catch (_) {
+            issues.add('Scanner session evidence could not be fully read.');
+          }
+        }
 
         StorageInventoryCategory classify(String path) {
           if (activePaths.contains(path)) return StorageInventoryCategory.activePage;
           if (protectedPaths.contains(path)) return StorageInventoryCategory.recoveryPage;
+          if (scannerRoot != null && p.isWithin(scannerRoot, path)) return StorageInventoryCategory.scannerSession;
           if (p.dirname(path) == rootPath && p.basename(path).startsWith('transaction.')) {
             return StorageInventoryCategory.transaction;
           }
@@ -150,7 +168,7 @@ class StorageInventoryService {
                 issues.add('File changed during inventory: $path');
                 return;
               }
-              files.add(StorageInventoryFile(path, stat.size, classify(path), modified: stat.modified));
+              files.add(StorageInventoryFile(path, stat.size, classify(path), modified: stat.modified, scannerPage: scannerPages[path]));
               if (activePaths.contains(path) || protectedPaths.contains(path)) {
                 observedReferences.add(path);
               }
@@ -163,6 +181,10 @@ class StorageInventoryService {
         }
 
         await visit(docsPath);
+        if (scannerRoot != null && support != null &&
+            await FileSystemEntity.type(p.join(support.path, 'scanner_sessions'), followLinks: false) == FileSystemEntityType.directory) {
+          await visit(scannerRoot);
+        }
         // The test storage root need not live under the documents directory.
         if (rootPath != docsPath && !p.isWithin(docsPath, rootPath)) {
           await visit(rootPath);

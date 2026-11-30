@@ -19,6 +19,7 @@ analyzer:
     - macos/**
     - linux/**
     - third_party/google_mobile_ads/**
+    - third_party/flutter_doc_scanner/**
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`

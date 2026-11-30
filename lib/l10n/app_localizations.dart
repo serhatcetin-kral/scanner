@@ -1047,6 +1047,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This name and location match an iOS scanner output. It may contain an original or unsaved scan; its origin and safety are not confirmed.'**
   String get storageReasonPossibleScanner;
+
+  /// No description provided for @storageFreeUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Free Up Storage'**
+  String get storageFreeUp;
+
+  /// No description provided for @storageFreeConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up storage?'**
+  String get storageFreeConfirmTitle;
+
+  /// No description provided for @storageFreeConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove only files the app can safely reclaim using its existing recovery protections. Other files, including possible scanner leftovers and exports, will remain.'**
+  String get storageFreeConfirmBody;
+
+  /// No description provided for @storageFreeConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up'**
+  String get storageFreeConfirm;
+
+  /// No description provided for @storageFreeWorking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking and reclaiming storage…'**
+  String get storageFreeWorking;
+
+  /// No description provided for @storageFreeNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No files can currently be safely reclaimed.'**
+  String get storageFreeNone;
+
+  /// No description provided for @storageFreeResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Reclaimed {count} files ({size}).'**
+  String storageFreeResult(int count, String size);
+
+  /// No description provided for @storageFreeIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleanup could not finish checking or removing all eligible files. Some files remain protected or could not be checked.'**
+  String get storageFreeIncomplete;
+
+  /// No description provided for @storageFreeError.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage cleanup could not be completed. Please try again.'**
+  String get storageFreeError;
+
+  /// No description provided for @scannerSessions.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanner Sessions'**
+  String get scannerSessions;
+
+  /// No description provided for @scannerSessionFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanner session record or file.'**
+  String get scannerSessionFile;
+
+  /// No description provided for @scannerSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified saved input'**
+  String get scannerSaved;
+
+  /// No description provided for @scannerUnsaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Potentially unsaved original'**
+  String get scannerUnsaved;
+
+  /// No description provided for @scannerUncertain.
+  ///
+  /// In en, this message translates to:
+  /// **'Uncertain or incomplete session'**
+  String get scannerUncertain;
+
+  /// No description provided for @scannerPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview original'**
+  String get scannerPreview;
+
+  /// No description provided for @scannerReopen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in scan review'**
+  String get scannerReopen;
+
+  /// No description provided for @scannerOriginalWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This is the original scan. Unfinished crops, rotations and filters are not restored.'**
+  String get scannerOriginalWarning;
+
+  /// No description provided for @scannerPreviewError.
+  ///
+  /// In en, this message translates to:
+  /// **'This original could not be opened.'**
+  String get scannerPreviewError;
+
+  /// No description provided for @scannerSessionChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The session could not be verified. Its files are preserved.'**
+  String get scannerSessionChanged;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

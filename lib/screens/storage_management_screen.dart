@@ -1,15 +1,20 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../l10n/app_localizations.dart';
+import '../services/document_storage_service.dart';
 import '../services/storage_inventory_service.dart';
+import '../services/scanner_session_discovery.dart';
+import 'scan_review_screen.dart';
 import '../utils/storage_size_formatter.dart';
 
 class StorageManagementScreen extends StatefulWidget {
-  const StorageManagementScreen({super.key, this.loadInventory});
+  const StorageManagementScreen({super.key, this.loadInventory, this.reclaimStorage});
 
   /// Allows callers to supply an inventory source, including in widget tests.
   final Future<StorageInventory> Function()? loadInventory;
+  final Future<StorageReclamationResult> Function()? reclaimStorage;
 
   @override
   State<StorageManagementScreen> createState() => _StorageManagementScreenState();
@@ -17,6 +22,8 @@ class StorageManagementScreen extends StatefulWidget {
 
 class _StorageManagementScreenState extends State<StorageManagementScreen> {
   late Future<StorageInventory> _inventory;
+  bool _reclaiming = false;
+  bool _cleanupStarted = false;
 
   @override
   void initState() {
@@ -29,6 +36,48 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
   }
 
   void _refresh() => setState(_load);
+
+  Future<void> _freeStorage() async {
+    if (_reclaiming) return;
+    setState(() => _reclaiming = true);
+    final l = AppLocalizations.of(context)!;
+    try {
+      final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: Text(l.storageFreeConfirmTitle),
+        content: Text(l.storageFreeConfirmBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l.storageFreeConfirm)),
+        ],
+      ));
+      if (confirmed != true || !mounted) return;
+      setState(() => _cleanupStarted = true);
+      final result = await (widget.reclaimStorage ?? DocumentStorageService.reclaimStorage)();
+      if (!mounted) return;
+      final message = result.files == 0
+          ? (result.incomplete ? l.storageFreeIncomplete : l.storageFreeNone)
+          : '${l.storageFreeResult(result.files, formatStorageSize(result.bytes, Localizations.localeOf(context).toString()))}${result.incomplete ? '\n\n${l.storageFreeIncomplete}' : ''}';
+      _refresh();
+      await showDialog<void>(context: context, builder: (context) => AlertDialog(
+        title: Text(l.storageFreeUp), content: Text(message),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l.done))],
+      ));
+    } catch (_) {
+      if (!mounted) return;
+      _refresh();
+      await showDialog<void>(context: context, builder: (context) => AlertDialog(
+        title: Text(l.storageFreeUp), content: Text(l.storageFreeError),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l.done))],
+      ));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _reclaiming = false;
+          _cleanupStarted = false;
+        });
+      }
+    }
+  }
 
 
   @override
@@ -67,6 +116,8 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
             (l10n.storageTemporary, [StorageInventoryCategory.temporary]),
             (l10n.storageTransactions, [StorageInventoryCategory.transaction]),
             (l10n.storageOther, [StorageInventoryCategory.unknown]),
+            if (Platform.isIOS || inventory.files.any((file) => file.category == StorageInventoryCategory.scannerSession))
+              (l10n.scannerSessions, [StorageInventoryCategory.scannerSession]),
             (l10n.storagePossibleScanner, [StorageInventoryCategory.possibleScannerOutput]),
             (l10n.storageMetadata, [StorageInventoryCategory.metadata]),
             (l10n.storageRecoveryRecords, [StorageInventoryCategory.recoveryRecord]),
@@ -90,6 +141,12 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
               Text(formatStorageSize(inventory.totalBytes, Localizations.localeOf(context).toString()), style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 8),
               Text(l10n.storageScope, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _reclaiming ? null : _freeStorage,
+                icon: const Icon(Icons.cleaning_services_outlined),
+                label: Text(_cleanupStarted ? l10n.storageFreeWorking : l10n.storageFreeUp),
+              ),
               const SizedBox(height: 16),
               if (inventory.files.isEmpty) Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -151,7 +208,33 @@ class _StorageCategoryDetails extends StatelessWidget {
     StorageInventoryCategory.applicationFile => l.storageReasonAppFile,
     StorageInventoryCategory.unknown => l.storageReasonUnknown,
     StorageInventoryCategory.possibleScannerOutput => l.storageReasonPossibleScanner,
+    StorageInventoryCategory.scannerSession => l.scannerSessionFile,
   };
+
+  Future<void> _openOriginal(BuildContext context, ScannerDiscoveredPage page, {required bool review}) async {
+    final l = AppLocalizations.of(context)!;
+    try {
+      final session = await page.session!.revalidate();
+      if (!session.originalPaths.contains(page.path)) throw const FormatException();
+      if (!context.mounted) return;
+      if (review) {
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ScanReviewScreen(
+          imagePaths: [page.path], scannerSession: session,
+        )));
+      } else {
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(l.scannerPreview)),
+          body: Column(children: [
+            Padding(padding: const EdgeInsets.all(16), child: Text(l.scannerOriginalWarning)),
+            Expanded(child: InteractiveViewer(child: Center(child: Image.file(File(page.path),
+              errorBuilder: (_, _, _) => Text(l.scannerPreviewError))))),
+          ]),
+        )));
+      }
+    } catch (_) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.scannerSessionChanged)));
+    }
+  }
 
   String _name(String path, AppLocalizations l) {
     final name = path.split(RegExp(r'[/\\]')).last
@@ -191,6 +274,21 @@ class _StorageCategoryDetails extends StatelessWidget {
               )),
               const SizedBox(height: 4),
               Text(_reason(l, file.category)),
+              if (file.scannerPage case final page?) ...[
+                const SizedBox(height: 4),
+                Text(switch (page.status) {
+                  ScannerPageStatus.saved => l.scannerSaved,
+                  ScannerPageStatus.possiblyUnsaved => l.scannerUnsaved,
+                  ScannerPageStatus.uncertain => l.scannerUncertain,
+                }),
+                if (page.session != null) ...[
+                  Text(l.scannerOriginalWarning),
+                  Wrap(spacing: 8, children: [
+                    TextButton(onPressed: () => _openOriginal(context, page, review: false), child: Text(l.scannerPreview)),
+                    TextButton(onPressed: () => _openOriginal(context, page, review: true), child: Text(l.scannerReopen)),
+                  ]),
+                ],
+              ],
             ]),
           )),
         ],

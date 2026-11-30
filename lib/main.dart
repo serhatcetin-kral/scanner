@@ -15,6 +15,7 @@ import 'screens/document_detail_screen.dart';
 import 'screens/language_selection_screen.dart';
 import 'screens/scan_review_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/scanner_session_service.dart';
 import 'services/document_storage_service.dart';
 import 'services/app_prompt_service.dart';
 import 'package:upgrader/upgrader.dart';
@@ -733,12 +734,16 @@ class _ScannerHomeScreenState
         return;
       }
 
+      final scannerSession = await ScannerSessionService.tryRead(imagePaths);
+      if (!mounted) return;
+
       // Open review screen.
       final saved = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
           builder: (_) => ScanReviewScreen(
             imagePaths: imagePaths,
+            scannerSession: scannerSession,
           ),
         ),
       );
